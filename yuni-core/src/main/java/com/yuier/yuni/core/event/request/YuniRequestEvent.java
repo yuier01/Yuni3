@@ -35,9 +35,6 @@ public class YuniRequestEvent extends YuniEvent {
     // 群号（加群请求时）
     private Long groupId;
 
-    /** 匹配到的具体请求事件子类型（由 detector 设置） */
-    private YuniRequestEvent matchedEvent;
-
     /**
      * 事件子类型——请求事件的 {@code requestType}。
      *

@@ -176,16 +176,15 @@ class EventPipelineTest {
             ctx.onNotice((ev) -> true, (ev, reply) -> others.incrementAndGet());
         }));
 
-        YuniNoticeEvent notice = new YuniNoticeEvent();
+        // 与适配器实际产出的事件形态一致：戳一戳是 PokeEvent，subType = "poke"
+        PokeEvent notice = new PokeEvent();
         notice.setTime(1L);
         notice.setSelfId(10000L);
         notice.setNoticeType("notify");
+        notice.setSubType("poke");
         notice.setUserId(10001L);
         notice.setGroupId(123L);
-        PokeEvent poke = new PokeEvent();
-        poke.setSubType("poke");
-        poke.setTargetId(10000L);
-        notice.setMatchedEvent(poke);
+        notice.setTargetId(10000L);
 
         pipeline.onNotice(notice);
 

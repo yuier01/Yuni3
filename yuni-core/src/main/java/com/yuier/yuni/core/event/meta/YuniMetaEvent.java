@@ -20,9 +20,6 @@ public class YuniMetaEvent extends YuniEvent {
 
     private String subType;
 
-    /** 匹配到的具体元事件子类型（由 detector 设置） */
-    private YuniMetaEvent matchedEvent;
-
     @Override
     public String toLogString() {
         return "收到未定义元事件。";

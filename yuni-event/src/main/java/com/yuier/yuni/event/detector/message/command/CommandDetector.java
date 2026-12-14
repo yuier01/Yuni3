@@ -29,7 +29,7 @@ import static com.yuier.yuni.core.constants.YuniMessageType.PRIVATE_MESSAGE;
 /**
  * 命令节点探测器 —— 使用 CommandNode + CommandMatcher 替代旧的 CommandModel + CommandMatcher。
  *
- * <p>插件在 {@code getDetector()} 中返回本探测器即可迁移到新命令系统。</p>
+ * <p>由 {@code CommandDispatcher} 为每条已注册的命令树构造并调用 {@link #match(YuniMessageEvent)}。</p>
  *
  * <h2>依赖注入（重构 P4 新增）</h2>
  * <p>本类原先通过 {@code SpringContextUtil.getBean(...)} 静态取
