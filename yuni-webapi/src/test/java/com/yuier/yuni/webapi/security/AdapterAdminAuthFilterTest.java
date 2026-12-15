@@ -38,7 +38,7 @@ class AdapterAdminAuthFilterTest {
     }
 
     @Test
-    void unconfiguredTokenOnlyAcceptsLoopbackUnlessRequestIsPreflightOrOtherPath() throws Exception {
+    void unconfiguredTokenOnlyAcceptsLoopbackForAllAdminPathsUnlessPreflight() throws Exception {
         AdapterAdminAuthFilter filter = new AdapterAdminAuthFilter("");
         MockHttpServletRequest remote = request("/admin/adapter/delete", "10.0.0.8");
         MockHttpServletResponse remoteResponse = new MockHttpServletResponse();
@@ -54,8 +54,15 @@ class AdapterAdminAuthFilterTest {
 
         MockHttpServletRequest otherPath = request("/admin/plugin/list", "10.0.0.8");
         MockFilterChain otherChain = new MockFilterChain();
-        filter.doFilter(otherPath, new MockHttpServletResponse(), otherChain);
-        assertNotNull(otherChain.getRequest(), "其他既有管理接口不由此过滤器接管");
+        MockHttpServletResponse otherResponse = new MockHttpServletResponse();
+        filter.doFilter(otherPath, otherResponse, otherChain);
+        assertEquals(403, otherResponse.getStatus(), "所有管理接口使用同一访问控制");
+        assertNull(otherChain.getRequest());
+
+        MockHttpServletRequest nonAdmin = request("/api/dashboard/status", "10.0.0.8");
+        MockFilterChain nonAdminChain = new MockFilterChain();
+        filter.doFilter(nonAdmin, new MockHttpServletResponse(), nonAdminChain);
+        assertNotNull(nonAdminChain.getRequest(), "非管理接口不由管理面过滤器接管");
 
         MockHttpServletRequest preflight = request("/admin/adapter/update", "10.0.0.8");
         preflight.setMethod("OPTIONS");

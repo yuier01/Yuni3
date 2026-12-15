@@ -15,11 +15,12 @@ import java.security.MessageDigest;
 import java.util.Set;
 
 /**
- * 适配器管理接口的访问控制。
+ * 整个管理面的统一访问控制（保留原类名以兼容既有装配）。
  *
  * <p>配置了 {@code yuni.adapter.admin-token} 时，请求必须通过
  * {@code X-Admin-Token} 或 Bearer 头提供该令牌。未配置令牌时只允许本机回环地址，
- * 防止管理接口在局域网中默认裸奔。其他既有管理端接口的鉴权仍沿用项目原状。</p>
+ * 防止管理接口在局域网中默认裸奔。该过滤器覆盖 /admin/** 的所有管理接口，
+ * 不再只为适配器 API 单独设防。</p>
  */
 @Component
 public class AdapterAdminAuthFilter extends OncePerRequestFilter {
@@ -28,14 +29,14 @@ public class AdapterAdminAuthFilter extends OncePerRequestFilter {
 
     private final String configuredToken;
 
-    public AdapterAdminAuthFilter(@Value("${yuni.adapter.admin-token:}") String configuredToken) {
+    public AdapterAdminAuthFilter(@Value("${yuni.admin.token:${yuni.adapter.admin-token:}}") String configuredToken) {
         this.configuredToken = configuredToken == null ? "" : configuredToken.trim();
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
-        return !("/admin/adapter".equals(path) || path.startsWith("/admin/adapter/"))
+        return !("/admin".equals(path) || path.startsWith("/admin/"))
                 || "OPTIONS".equalsIgnoreCase(request.getMethod());
     }
 
@@ -48,11 +49,11 @@ public class AdapterAdminAuthFilter extends OncePerRequestFilter {
             if (supplied == null || !MessageDigest.isEqual(
                     configuredToken.getBytes(StandardCharsets.UTF_8),
                     supplied.getBytes(StandardCharsets.UTF_8))) {
-                reject(response, 401, "适配器管理接口令牌缺失或无效");
+                reject(response, 401, "管理接口令牌缺失或无效");
                 return;
             }
         } else if (!LOOPBACK_ADDRESSES.contains(request.getRemoteAddr())) {
-            reject(response, 403, "未配置适配器管理令牌，仅允许本机访问");
+            reject(response, 403, "未配置管理令牌，仅允许本机访问");
             return;
         }
         filterChain.doFilter(request, response);
