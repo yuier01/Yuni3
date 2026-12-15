@@ -1,0 +1,342 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import {
+  activateAdapterArtifact,
+  addAdapter,
+  deleteAdapter,
+  getAdapterArtifacts,
+  getAdapterList,
+  installAdapterArtifact,
+  startAdapter,
+  stopAdapter,
+  uninstallAdapterArtifact,
+  updateAdapter,
+} from '../api/adapter'
+
+const instances = ref([])
+const artifacts = ref([])
+const loading = ref(false)
+const refreshing = ref(false)
+const error = ref('')
+const notice = ref('')
+const busyKey = ref('')
+let timer = null
+let noticeTimer = null
+
+const editor = reactive({
+  open: false,
+  edit: false,
+  instanceId: '',
+  protocolType: 'onebot',
+  botId: '',
+  expectedRevision: 0,
+  configText: '',
+})
+
+const activeCount = computed(() => instances.value.filter(i => i.state === 'ACTIVE').length)
+const enabledCount = computed(() => instances.value.filter(i => i.enabled).length)
+const activeArtifacts = computed(() => artifacts.value.filter(a => a.active).length)
+
+const statusText = {
+  CREATED: '待启动', STARTING: '启动中', READY: '已就绪', ACTIVE: '运行中',
+  DRAINING: '排空中', STOPPED: '已停止', FAILED: '失败',
+}
+
+function statusClass(state) {
+  if (state === 'ACTIVE') return 'bg-green-100 text-green-700'
+  if (state === 'FAILED') return 'bg-red-100 text-red-700'
+  if (state === 'DRAINING' || state === 'STARTING' || state === 'READY') return 'bg-amber-100 text-amber-700'
+  return 'bg-slate-100 text-slate-600'
+}
+
+function generationText(id) {
+  return id == null ? '--' : `#${id.value}`
+}
+
+function formatSize(bytes) {
+  if (!Number.isFinite(bytes)) return '--'
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
+}
+
+function showNotice(text, ok = true) {
+  notice.value = { text, ok }
+  clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => { notice.value = null }, 3500)
+}
+
+async function refresh(manual = false) {
+  if (refreshing.value) return
+  refreshing.value = true
+  if (manual) loading.value = true
+  try {
+    const [nextInstances, nextArtifacts] = await Promise.all([getAdapterList(), getAdapterArtifacts()])
+    instances.value = nextInstances || []
+    artifacts.value = nextArtifacts || []
+    error.value = ''
+  } catch (e) {
+    error.value = e.message || '加载适配器管理信息失败'
+  } finally {
+    refreshing.value = false
+    loading.value = false
+  }
+}
+
+async function perform(key, action, successText) {
+  if (busyKey.value) return
+  busyKey.value = key
+  try {
+    await action()
+    showNotice(successText)
+    await refresh()
+  } catch (e) {
+    showNotice(e.message || '操作失败', false)
+    if (e.status === 401) error.value = e.message
+  } finally {
+    busyKey.value = ''
+  }
+}
+
+function openAdd() {
+  Object.assign(editor, {
+    open: true, edit: false, instanceId: '', protocolType: 'onebot', botId: '', expectedRevision: 0,
+    configText: '{\n  "url": "ws://127.0.0.1:3001",\n  "token_ref": "env:ONEBOT_TOKEN"\n}',
+  })
+}
+
+function openEdit(item) {
+  Object.assign(editor, {
+    open: true, edit: true, instanceId: item.instance_id, protocolType: item.protocol_type,
+    botId: item.bot_key?.bot_id || '', expectedRevision: item.revision, configText: '',
+  })
+}
+
+async function submitEditor() {
+  if (editor.edit && !editor.configText.trim()) {
+    showNotice('更新配置需要填写完整的新配置 JSON', false)
+    return
+  }
+  let configuration
+  try {
+    configuration = JSON.parse(editor.configText || '{}')
+    if (!configuration || Array.isArray(configuration) || typeof configuration !== 'object') {
+      throw new Error('配置必须是 JSON 对象')
+    }
+  } catch (e) {
+    showNotice(`配置 JSON 无效：${e.message}`, false)
+    return
+  }
+  if (!editor.instanceId.trim() && !editor.edit) {
+    showNotice('实例 ID 不能为空', false)
+    return
+  }
+  if (!editor.botId.trim()) {
+    showNotice('机器人账号不能为空', false)
+    return
+  }
+  await perform(editor.edit ? `edit:${editor.instanceId}` : 'add', async () => {
+    if (editor.edit) {
+      await updateAdapter({
+        instanceId: editor.instanceId,
+        expectedRevision: editor.expectedRevision,
+        configuration,
+      })
+    } else {
+      await addAdapter({
+        instanceId: editor.instanceId.trim(),
+        protocolType: editor.protocolType.trim(),
+        botId: editor.botId.trim(),
+        configuration,
+      })
+    }
+  }, editor.edit ? '配置已更新，新代际已接管' : '适配器实例已创建')
+  editor.open = false
+}
+
+async function readFileAsBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
+async function onArtifactFile(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  if (!file.name.toLowerCase().endsWith('.jar')) {
+    showNotice('请选择适配器 jar 制品', false)
+    event.target.value = ''
+    return
+  }
+  await perform('install-artifact', async () => {
+    const base64 = await readFileAsBase64(file)
+    const result = await installAdapterArtifact(base64)
+    showNotice(`已安装 ${result.id}@${result.version}${result.active ? '，并已激活' : ''}`)
+  }, '适配器制品安装完成')
+  event.target.value = ''
+}
+
+function removeInstance(item) {
+  if (!window.confirm(`确认删除适配器实例「${item.instance_id}」？\n运行中的实例会先排空再断开。`)) return
+  perform(`delete:${item.instance_id}`, () => deleteAdapter(item.instance_id), '适配器实例已删除')
+}
+
+function stopInstance(item) {
+  perform(`stop:${item.instance_id}`, () => stopAdapter(item.instance_id), '适配器实例已停止')
+}
+
+function startInstance(item) {
+  perform(`start:${item.instance_id}`, () => startAdapter(item.instance_id), '适配器实例已启动')
+}
+
+function activate(artifact) {
+  perform(`activate:${artifact.digest}`, () => activateAdapterArtifact(artifact.digest), '已激活，新代际生效')
+}
+
+function uninstall(artifact) {
+  if (!window.confirm(`确认卸载 ${artifact.id}@${artifact.version}？\n该协议仍有活动实例时后端会拒绝。`)) return
+  perform(`uninstall:${artifact.digest}`, () => uninstallAdapterArtifact(artifact.digest), '适配器制品已卸载')
+}
+
+onMounted(() => {
+  refresh(true)
+  timer = setInterval(() => refresh(false), 5000)
+})
+
+onUnmounted(() => {
+  clearInterval(timer)
+  clearTimeout(noticeTimer)
+})
+</script>
+
+<template>
+  <div class="flex h-full min-h-0 flex-col">
+    <div class="mb-5 flex shrink-0 flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-bold text-pink-800 2xl:text-2xl">🔌 适配器管理</h2>
+        <p class="mt-1 text-sm text-pink-400">安装适配器制品、管理连接实例并查看代际状态。列表每 5 秒自动刷新。</p>
+      </div>
+      <div class="flex gap-2">
+        <button class="rounded-lg bg-pink-100 px-3 py-2 text-sm text-pink-700 hover:bg-pink-200 disabled:opacity-50" :disabled="refreshing" @click="refresh(true)">
+          {{ refreshing ? '刷新中…' : '刷新' }}
+        </button>
+        <button class="rounded-lg bg-pink-500 px-3 py-2 text-sm font-medium text-white hover:bg-pink-600" @click="openAdd">＋ 新建实例</button>
+      </div>
+    </div>
+
+    <div v-if="notice" class="mb-4 shrink-0 rounded-xl px-4 py-2 text-sm" :class="notice.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'">
+      {{ notice.text }}
+    </div>
+    <div v-if="error" class="mb-4 flex shrink-0 items-center justify-between gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
+      <span>⚠ {{ error }}</span>
+      <button class="shrink-0 rounded-lg bg-white px-3 py-1 hover:bg-red-100" @click="refresh(true)">重试</button>
+    </div>
+
+    <div class="mb-5 grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-3">
+      <div class="yuni-card"><div class="text-xs text-pink-400">运行中的实例</div><div class="mt-1 text-2xl font-bold text-pink-700">{{ activeCount }} <span class="text-sm font-normal text-pink-300">/ {{ instances.length }}</span></div></div>
+      <div class="yuni-card"><div class="text-xs text-pink-400">期望启用</div><div class="mt-1 text-2xl font-bold text-pink-700">{{ enabledCount }}</div></div>
+      <div class="yuni-card"><div class="text-xs text-pink-400">已激活制品</div><div class="mt-1 text-2xl font-bold text-pink-700">{{ activeArtifacts }} <span class="text-sm font-normal text-pink-300">/ {{ artifacts.length }}</span></div></div>
+    </div>
+
+    <div class="min-h-0 flex-1 space-y-6 overflow-y-auto pr-1">
+      <section>
+        <h3 class="mb-3 font-semibold text-pink-800">运行实例</h3>
+        <div v-if="loading" class="yuni-card py-8 text-center text-pink-400">加载中…</div>
+        <div v-else-if="instances.length === 0" class="yuni-card py-10 text-center text-sm text-pink-400">
+          还没有适配器实例。系统可以在无适配器模式下正常运行；先安装制品，再新建实例即可开始接收消息。
+        </div>
+        <div v-else class="space-y-3">
+          <article v-for="item in instances" :key="item.instance_id" class="yuni-card">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-semibold text-pink-800">{{ item.instance_id }}</span>
+                  <span class="rounded-full px-2 py-0.5 text-xs font-medium" :class="statusClass(item.state)">{{ statusText[item.state] || item.state }}</span>
+                  <span v-if="!item.enabled" class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">期望停用</span>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-pink-500">
+                  <span>协议 <b class="text-pink-700">{{ item.protocol_type }}</b></span>
+                  <span>账号 <b class="text-pink-700">{{ item.bot_key?.platform }}:{{ item.bot_key?.bot_id }}</b></span>
+                  <span>代际 <b class="text-pink-700">{{ generationText(item.generation_id) }}</b></span>
+                  <span>配置修订 <b class="text-pink-700">r{{ item.revision }}</b></span>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-3 text-[11px] text-pink-400">
+                  <span>待处理 {{ item.pending_events }}</span><span>拒绝 {{ item.rejected_events }}</span><span>重复 {{ item.duplicate_events }}</span>
+                </div>
+                <p v-if="item.last_error" class="mt-2 max-w-3xl break-words rounded-lg bg-red-50 px-2 py-1 text-xs text-red-600">{{ item.last_error }}</p>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button v-if="item.enabled" class="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-700 hover:bg-amber-100 disabled:opacity-50" :disabled="!!busyKey" @click="stopInstance(item)">停止</button>
+                <button v-else class="rounded-lg bg-green-50 px-2.5 py-1.5 text-xs text-green-700 hover:bg-green-100 disabled:opacity-50" :disabled="!!busyKey" @click="startInstance(item)">启动</button>
+                <button class="rounded-lg bg-pink-50 px-2.5 py-1.5 text-xs text-pink-600 hover:bg-pink-100" @click="openEdit(item)">更新配置</button>
+                <button class="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-100 disabled:opacity-50" :disabled="!!busyKey" @click="removeInstance(item)">删除</button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section>
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-semibold text-pink-800">适配器制品</h3>
+          <label class="cursor-pointer rounded-lg bg-pink-100 px-3 py-1.5 text-xs text-pink-700 hover:bg-pink-200">
+            ⬆ 安装 jar 制品
+            <input class="hidden" type="file" accept=".jar" :disabled="!!busyKey" @change="onArtifactFile" />
+          </label>
+        </div>
+        <div v-if="artifacts.length === 0" class="yuni-card py-8 text-center text-sm text-pink-400">
+          制品库为空。可以在此上传 jar，或把适配器 jar 放入项目根目录 <code class="rounded bg-pink-50 px-1">adapter/</code> 后重启。
+        </div>
+        <div v-else class="space-y-3">
+          <article v-for="artifact in artifacts" :key="artifact.digest" class="yuni-card">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-semibold text-pink-800">{{ artifact.id }} <span class="font-normal text-pink-400">@{{ artifact.version }}</span></span>
+                  <span class="rounded-full px-2 py-0.5 text-xs" :class="artifact.active ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'">{{ artifact.active ? '已激活' : '未激活' }}</span>
+                  <span class="rounded-full bg-pink-50 px-2 py-0.5 text-xs text-pink-500">{{ artifact.protocol_type }}</span>
+                </div>
+                <div class="mt-2 break-all font-mono text-[11px] text-pink-400">sha256 · {{ artifact.digest }}</div>
+                <div class="mt-1 text-xs text-pink-500">大小 {{ formatSize(artifact.size) }} · 入口 <code>{{ artifact.provider_class }}</code></div>
+              </div>
+              <div class="flex gap-1.5">
+                <button v-if="!artifact.active" class="rounded-lg bg-green-50 px-2.5 py-1.5 text-xs text-green-700 hover:bg-green-100 disabled:opacity-50" :disabled="!!busyKey" @click="activate(artifact)">激活 / 回滚到此版本</button>
+                <button class="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-100 disabled:opacity-50" :disabled="!!busyKey" @click="uninstall(artifact)">卸载</button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <p class="mt-2 text-xs text-pink-300">激活或回滚只影响之后创建的新代际；已有实例需“启动/更新配置”后才会使用新版本。</p>
+      </section>
+    </div>
+
+    <div v-if="editor.open" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-4" @click.self="editor.open = false">
+      <form class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl" @submit.prevent="submitEditor">
+        <h3 class="text-lg font-semibold text-pink-800">{{ editor.edit ? `更新配置 · ${editor.instanceId}` : '新建适配器实例' }}</h3>
+        <p v-if="editor.edit" class="mt-1 text-xs text-pink-400">当前修订号 r{{ editor.expectedRevision }}。更新必须提交完整的新配置；接口出于安全不会回显令牌，请重新填写或使用 token_ref。</p>
+        <p v-else class="mt-1 text-xs text-pink-400">实例 ID、协议类型与机器人账号创建后不可修改。</p>
+        <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label class="text-xs text-pink-500">实例 ID
+            <input v-model="editor.instanceId" :disabled="editor.edit" class="mt-1 w-full rounded-lg border border-pink-200 px-2 py-1.5 text-sm text-pink-800 disabled:bg-slate-50" placeholder="onebot-default" />
+          </label>
+          <label class="text-xs text-pink-500">协议类型
+            <input v-model="editor.protocolType" :disabled="editor.edit" class="mt-1 w-full rounded-lg border border-pink-200 px-2 py-1.5 text-sm text-pink-800 disabled:bg-slate-50" placeholder="onebot" />
+          </label>
+          <label class="text-xs text-pink-500">机器人账号
+            <input v-model="editor.botId" :disabled="editor.edit" class="mt-1 w-full rounded-lg border border-pink-200 px-2 py-1.5 text-sm text-pink-800 disabled:bg-slate-50" placeholder="QQ 号" />
+          </label>
+        </div>
+        <label class="mt-4 block text-xs text-pink-500">配置 JSON
+          <textarea v-model="editor.configText" rows="10" spellcheck="false" class="mt-1 w-full rounded-lg border border-pink-200 p-3 font-mono text-xs text-pink-800 outline-none focus:border-pink-400" :placeholder="editor.edit ? '{\n  &quot;url&quot;: &quot;ws://…&quot;,\n  &quot;token_ref&quot;: &quot;env:ONEBOT_TOKEN&quot;\n}' : '{\n  &quot;url&quot;: &quot;ws://…&quot;,\n  &quot;token&quot;: &quot;…&quot;\n}'"></textarea>
+        </label>
+        <p class="mt-1 text-[11px] text-pink-400">HTTP 模式可加 <code>"mode": "http"</code> 和上游 API URL；令牌建议使用 <code>token_ref: env:变量名</code> 或 <code>token_ref: file:路径</code>。</p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button type="button" class="rounded-lg bg-slate-100 px-4 py-2 text-sm text-slate-600" @click="editor.open = false">取消</button>
+          <button type="submit" class="rounded-lg bg-pink-500 px-4 py-2 text-sm font-medium text-white hover:bg-pink-600 disabled:opacity-50" :disabled="!!busyKey">{{ busyKey ? '提交中…' : (editor.edit ? '应用更新' : '创建并启动') }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</template>

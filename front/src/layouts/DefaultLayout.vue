@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { getAdminToken, setAdminToken } from '../api/request'
 
 const router = useRouter()
 const route = useRoute()
@@ -8,10 +9,20 @@ const route = useRoute()
 const navItems = [
   { path: '/', label: '首页', icon: '🌸' },
   { path: '/groups', label: '群组管理', icon: '🐧' },
+  { path: '/adapters', label: '适配器管理', icon: '🔌' },
   { path: '/plugins', label: '插件管理', icon: '🧩' },
   { path: '/database', label: '数据库', icon: '📊' },
   { path: '/settings', label: '系统设置', icon: '⚙' },
 ]
+
+const tokenDraft = ref(getAdminToken())
+const tokenSaved = ref(false)
+
+function saveToken() {
+  setAdminToken(tokenDraft.value)
+  tokenSaved.value = true
+  setTimeout(() => { tokenSaved.value = false }, 1800)
+}
 </script>
 
 <template>
@@ -40,6 +51,24 @@ const navItems = [
           <span>{{ item.label }}</span>
         </router-link>
       </nav>
+      <div class="px-4 pb-4 space-y-2">
+        <label class="block text-[11px] text-pink-400" for="admin-token">管理令牌（可选，保存在本机浏览器）</label>
+        <div class="flex gap-1.5">
+          <input
+            id="admin-token"
+            v-model="tokenDraft"
+            type="password"
+            autocomplete="off"
+            placeholder="X-Admin-Token"
+            class="min-w-0 flex-1 rounded-lg border border-pink-200 bg-white/80 px-2 py-1 text-xs outline-none focus:border-pink-400"
+            @keyup.enter="saveToken"
+          />
+          <button class="rounded-lg bg-pink-100 px-2 py-1 text-xs text-pink-600 hover:bg-pink-200" type="button" @click="saveToken">保存</button>
+        </div>
+        <p class="text-[11px]" :class="tokenSaved ? 'text-green-600' : 'text-pink-300'">
+          {{ tokenSaved ? '已保存，管理请求将自动携带' : '配置了 yuni.admin.token 时必须填写' }}
+        </p>
+      </div>
       <div class="px-5 pb-6">
         <div class="text-xs text-pink-300 flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-green-400"></span>

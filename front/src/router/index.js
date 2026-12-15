@@ -17,6 +17,7 @@ const routes = [
         ],
       },
       { path: 'groups', name: 'groups', component: () => import('../views/Groups.vue'), meta: { title: '群组管理' } },
+      { path: 'adapters', name: 'adapters', component: () => import('../views/Adapters.vue'), meta: { title: '适配器管理' } },
       {
         path: 'database',
         component: () => import('../views/Database.vue'),
