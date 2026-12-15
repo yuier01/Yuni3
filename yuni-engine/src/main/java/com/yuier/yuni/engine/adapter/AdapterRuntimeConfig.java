@@ -2,7 +2,9 @@ package com.yuier.yuni.engine.adapter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.AdapterHostServices;
 import com.yuier.yuni.core.bot.BotRegistry;
+import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.engine.event.EventBridge;
 import com.yuier.yuni.engine.event.BotEventIngress;
 import com.yuier.yuni.engine.adapter.artifact.AdapterArtifactRegistry;
@@ -43,14 +45,23 @@ public class AdapterRuntimeConfig {
     @Bean(destroyMethod = "close")
     public AdapterArtifactRegistry adapterArtifactRegistry(
             ObjectMapper objectMapper,
+            JsonCodec jsonCodec,
+            AdapterHostServices hostServices,
             ObjectProvider<AdapterProvider> builtinProviders,
             @Value("${yuni.adapter.artifact-directory:data/adapter-artifacts}") String artifactDirectory,
             @Value("${yuni.adapter.directory:adapter}") String dropInDirectory)
             throws IOException {
         AdapterArtifactRegistry registry = new AdapterArtifactRegistry(Path.of(artifactDirectory), objectMapper,
-                builtinProviders.orderedStream().toList());
+                builtinProviders.orderedStream().toList(), hostServices);
         registry.scanDirectory(Path.of(dropInDirectory));
         return registry;
+    }
+
+    @Bean
+    public AdapterHostServices adapterHostServices(ObjectMapper objectMapper, JsonCodec jsonCodec) {
+        return new SimpleAdapterHostServices()
+                .register(ObjectMapper.class, objectMapper)
+                .register(JsonCodec.class, jsonCodec);
     }
 
     @Bean(destroyMethod = "shutdown")

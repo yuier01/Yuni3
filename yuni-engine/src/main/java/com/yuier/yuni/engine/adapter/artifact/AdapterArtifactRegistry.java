@@ -3,6 +3,7 @@ package com.yuier.yuni.engine.adapter.artifact;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.AdapterHostServices;
 import com.yuier.yuni.engine.adapter.AdapterOperationException;
 import com.yuier.yuni.runtime.artifact.ArtifactStore;
 import com.yuier.yuni.runtime.artifact.ModuleClassLoader;
@@ -46,19 +47,29 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
     private final Path pointerFile;
     private final ObjectMapper objectMapper;
     private final Map<String, AdapterProvider> builtins = new LinkedHashMap<>();
+    private final AdapterHostServices hostServices;
     private final Map<String, Installed> byDigest = new LinkedHashMap<>();
     private final Map<String, String> activeDigests = new LinkedHashMap<>();
 
     public AdapterArtifactRegistry(Path directory, ObjectMapper objectMapper, List<AdapterProvider> builtins)
             throws IOException {
+        this(directory, objectMapper, builtins, null);
+    }
+
+    public AdapterArtifactRegistry(Path directory, ObjectMapper objectMapper, List<AdapterProvider> builtins,
+                                   AdapterHostServices hostServices) throws IOException {
         Objects.requireNonNull(directory, "directory");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+        this.hostServices = hostServices;
         Path root = directory.toAbsolutePath().normalize();
         Files.createDirectories(root);
         this.store = new ArtifactStore(root.resolve("store"));
         this.pointerFile = root.resolve("active-providers.json");
         for (AdapterProvider provider : builtins) {
             this.builtins.put(provider.protocolType().toLowerCase(Locale.ROOT), provider);
+            if (hostServices != null) {
+                provider.attach(hostServices);
+            }
         }
         loadInstalled();
         loadPointers();
@@ -89,6 +100,9 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
             }
             loader = ModuleClassLoaderFactory.create(stored.path(), SHARED_FRAMEWORK);
             AdapterProvider provider = instantiate(loader, manifest);
+            if (hostServices != null) {
+                provider.attach(hostServices);
+            }
             Installed installed = new Installed(manifest, stored, loader, provider);
             byDigest.put(stored.digest(), installed);
             loader = null;

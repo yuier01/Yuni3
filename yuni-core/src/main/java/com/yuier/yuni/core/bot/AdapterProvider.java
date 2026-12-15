@@ -16,6 +16,12 @@ public interface AdapterProvider extends AutoCloseable {
     String protocolType();
 
     /**
+     * 宿主在实例化提供者后注入稳定服务。默认不需要宿主服务的提供者可忽略。
+     */
+    default void attach(AdapterHostServices host) {
+    }
+
+    /**
      * 创建尚未连接的 Bot 实例。连接和断开的生命周期由编排器通过模块宿主驱动。
      */
     YuniBot createBot(BotKey botKey, Map<String, Object> configuration);
