@@ -40,9 +40,12 @@ class AdminAdapterControllerTest {
         assertEquals("10002", spec.getValue().botKey().botId());
         assertEquals("secret", spec.getValue().configuration().get("token"));
 
-        when(supervisor.updateConfiguration("second", Map.of("token", "new")))
+        Result<?> missingRevision = controller.update(new AdapterUpdateRequest("second", null, Map.of("token", "new")));
+        assertEquals(400, missingRevision.getCode());
+
+        when(supervisor.updateConfiguration("second", Map.of("token", "new"), 3L))
                 .thenThrow(new AdapterOperationException("candidate failed"));
-        Result<?> failedUpdate = controller.update(new AdapterUpdateRequest("second", Map.of("token", "new")));
+        Result<?> failedUpdate = controller.update(new AdapterUpdateRequest("second", 3L, Map.of("token", "new")));
         assertEquals(400, failedUpdate.getCode());
         assertEquals("candidate failed", failedUpdate.getMessage());
         assertNull(failedUpdate.getData());

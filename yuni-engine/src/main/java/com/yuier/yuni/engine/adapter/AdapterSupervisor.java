@@ -175,8 +175,28 @@ public final class AdapterSupervisor {
      * 修改配置。运行中的实例先准备新代际，成功切换后才停止旧代际。
      */
     public synchronized AdapterStatus updateConfiguration(String instanceId, Map<String, Object> configuration) {
+        return updateConfigurationInternal(instanceId, configuration, null);
+    }
+
+    /**
+     * 带修订号检查的配置修改。期望修订号落后或超前于当前值时拒绝更新，
+     * 防止两个管理操作基于同一旧快照互相覆盖。
+     */
+    public synchronized AdapterStatus updateConfiguration(String instanceId,
+                                                           Map<String, Object> configuration,
+                                                           long expectedRevision) {
+        return updateConfigurationInternal(instanceId, configuration, expectedRevision);
+    }
+
+    private AdapterStatus updateConfigurationInternal(String instanceId,
+                                                       Map<String, Object> configuration,
+                                                       Long expectedRevision) {
         Objects.requireNonNull(configuration, "configuration");
         ManagedInstance managed = require(instanceId);
+        if (expectedRevision != null && managed.revision != expectedRevision) {
+            throw new AdapterOperationException("配置修订号冲突: 当前为 " + managed.revision
+                    + "，请求基于 " + expectedRevision);
+        }
         AdapterInstanceSpec newSpec = managed.spec.withConfiguration(configuration);
         ModuleState currentState = managed.generation.state();
         if (currentState == ModuleState.STOPPED || currentState == ModuleState.FAILED) {

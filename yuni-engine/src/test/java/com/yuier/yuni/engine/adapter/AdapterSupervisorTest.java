@@ -311,6 +311,27 @@ class AdapterSupervisorTest {
         fixture.supervisor.shutdown();
     }
 
+    @Test
+    void rejectsConfigurationUpdateBasedOnAStaleRevisionBeforeCreatingACandidate() {
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider);
+        AdapterStatus before = fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
+
+        AdapterOperationException conflict = assertThrows(AdapterOperationException.class,
+                () -> fixture.supervisor.updateConfiguration("first", Map.of("value", 2), before.revision() + 1));
+        assertTrue(conflict.getMessage().contains("修订号冲突"));
+        assertEquals(1, provider.created.size(), "冲突请求不能创建候选 Bot");
+        assertEquals(before.generationId(), fixture.supervisor.statusOf("first").generationId());
+
+        AdapterStatus updated = fixture.supervisor.updateConfiguration(
+                "first", Map.of("value", 2), before.revision());
+        assertEquals(before.revision() + 1, updated.revision());
+        assertEquals(2, provider.created.size());
+        assertThrows(AdapterOperationException.class,
+                () -> fixture.supervisor.updateConfiguration("first", Map.of("value", 3), before.revision()));
+        fixture.supervisor.shutdown();
+    }
+
     private static AdapterInstanceSpec spec(String id, String botId, Map<String, Object> config) {
         return new AdapterInstanceSpec(id, "fake", BotKey.of("fake", botId), config);
     }

@@ -63,11 +63,13 @@ public class AdminAdapterController {
 
     @PostMapping("/update")
     public Result<?> update(@RequestBody AdapterUpdateRequest request) {
-        if (blank(request.instanceId()) || request.configuration() == null) {
-            return Result.fail(400, "实例ID和配置不能为空");
+        if (blank(request.instanceId()) || request.configuration() == null
+                || request.expectedRevision() == null || request.expectedRevision() <= 0) {
+            return Result.fail(400, "实例ID、期望修订号和配置不能为空");
         }
         try {
-            return Result.ok(adapterSupervisor.updateConfiguration(request.instanceId(), request.configuration()));
+            return Result.ok(adapterSupervisor.updateConfiguration(request.instanceId(),
+                    request.configuration(), request.expectedRevision()));
         } catch (IllegalArgumentException | AdapterOperationException e) {
             return Result.fail(400, e.getMessage());
         }
