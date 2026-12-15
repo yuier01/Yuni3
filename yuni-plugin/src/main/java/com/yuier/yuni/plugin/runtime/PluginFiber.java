@@ -82,12 +82,8 @@ public final class PluginFiber {
     /** PluginEffect 登记表。 */
     private final EffectRegistry effects = new EffectRegistry();
 
-    /** 当前状态。 */
-    private final AtomicReference<FiberState> state = new AtomicReference<>(FiberState.PENDING);
-
     /**
-     * 运行时代际；设置后 getState() 以 ModuleHost 状态为准。字段保留的旧状态机
-     * 仅供没有绑定宿主代际的独立单元测试使用。
+     * 唯一的状态来源：ModuleHost 代际。
      */
     private volatile ModuleGeneration moduleGeneration;
 
@@ -175,7 +171,7 @@ public final class PluginFiber {
                 case FAILED -> FiberState.FAILED;
             };
         }
-        return state.get();
+        return disposed ? FiberState.DISPOSED : FiberState.PENDING;
     }
 
     /**
@@ -204,57 +200,6 @@ public final class PluginFiber {
     WorkTracker.WorkRegistration enterWork() {
         WorkTracker tracker = this.workTracker;
         return tracker == null ? null : tracker.enter();
-    }
-
-    /**
-     * 原子地把状态从 {@link FiberState#PENDING} 抢占为 {@link FiberState#LOADING}。
-     *
-     * <p>这是「同一个 Fiber 只允许被 apply 一次」的<b>唯一</b>保证。调用方必须
-     * 抢占成功后才能执行插件代码——否则两个线程可能同时读到 PENDING，
-     * 于是同一个插件被 apply 两次：监听器、定时任务、数据库连接全部重复注册，
-     * 而这些问题在运行期极难归因。</p>
-     *
-     * <p>用 CAS 而不是「先读状态再 set」：后者是 check-then-act，
-     * 检查与动作之间留有窗口，正是要消除的东西。</p>
-     *
-     * @return 抢占成功返回 {@code true}；已被其他线程接管、或已离开 PENDING 时返回 {@code false}
-     */
-    boolean tryBeginLoading() {
-        return state.compareAndSet(FiberState.PENDING, FiberState.LOADING);
-    }
-
-    /**
-     * 原子地把状态从 {@link FiberState#LOADING} 迁移到 {@link FiberState#ACTIVE}。
-     *
-     * <p>要求「当前仍是 LOADING」而不是无条件 set，是为了堵住
-     * 「apply 执行期间插件被卸载」这个窗口：此时 {@link #dispose()} 已把状态
-     * 推到 {@code UNLOADING}/{@code DISPOSED}，若这里直接覆盖，
-     * 就会得到一个「状态是运行中、却已被移除出索引」的僵尸 Fiber。</p>
-     *
-     * @return 迁移成功返回 {@code true}；Fiber 已被卸载（状态不再是 LOADING）时返回 {@code false}，
-     *         调用方必须回滚已建立的 PluginEffect 并按失败处理
-     */
-    boolean tryMarkActive() {
-        return state.compareAndSet(FiberState.LOADING, FiberState.ACTIVE);
-    }
-
-    /**
-     * 原子地把状态从 {@link FiberState#LOADING} 迁移到 {@link FiberState#FAILED}，
-     * 并记录失败原因。
-     *
-     * <p>顺序是「先迁移状态、再写原因」：这样 {@link #getFailureCause()} 的契约
-     * （非 FAILED 时为空）始终成立。代价是两步之间若被读到，会看到
-     * FAILED 但原因为空——那只影响诊断文案显示「(未记录)」，不影响状态正确性。</p>
-     *
-     * @param cause 失败原因
-     * @return 迁移成功返回 {@code true}；Fiber 已被卸载（状态不再是 LOADING）时返回 {@code false}
-     */
-    boolean tryMarkFailed(Throwable cause) {
-        if (!state.compareAndSet(FiberState.LOADING, FiberState.FAILED)) {
-            return false;
-        }
-        failureCause.set(cause);
-        return true;
     }
 
     void recordGenerationFailure(Throwable cause) {
@@ -336,9 +281,6 @@ public final class PluginFiber {
             return List.of();
         }
         disposed = true;
-        if (moduleGeneration == null) {
-            state.set(FiberState.UNLOADING);
-        }
 
         List<String> failures = new ArrayList<>();
 
@@ -347,9 +289,6 @@ public final class PluginFiber {
             failures.add("[" + getId() + "] " + failure);
         }
 
-        if (moduleGeneration == null) {
-            state.set(FiberState.DISPOSED);
-        }
         return Collections.unmodifiableList(failures);
     }
 
