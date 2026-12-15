@@ -2,6 +2,7 @@ package com.yuier.yuni.webapi.service.dashboard;
 
 import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.bot.BotCapabilityRegistry;
 import com.yuier.yuni.core.model.bot.Bot;
 import com.yuier.yuni.core.util.SpringContextUtil;
 import com.yuier.yuni.event.service.ReceiveMessageService;
@@ -23,20 +24,18 @@ import java.lang.management.ManagementFactory;
 public class DashboardService {
 
     private final ReceiveMessageService receiveMessageService;
+    private final BotCapabilityRegistry botCapabilities;
 
     /**
      * 获取 Bot 运行状态。
      * @return Bot 状态信息
      */
     public BotStatusResp getBotStatus() {
-        YuniBot yuniBot;
-        Bot bot;
-        try {
-            yuniBot = SpringContextUtil.getBean(YuniBot.class);
-            bot = SpringContextUtil.getBean(Bot.class);
-        } catch (RuntimeException noAdapter) {
+        YuniBot yuniBot = botCapabilities.first(YuniBot.class).orElse(null);
+        if (yuniBot == null) {
             return new BotStatusResp("", "", false, "未接入适配器", "");
         }
+        Bot bot = SpringContextUtil.getBean(Bot.class);
         BotStatus status = yuniBot.getStatus();
         return new BotStatusResp(
                 yuniBot.getBotId(),
@@ -100,10 +99,8 @@ public class DashboardService {
      * @return 群组数量
      */
     private int getGroupCount() {
-        YuniBot yuniBot;
-        try {
-            yuniBot = SpringContextUtil.getBean(YuniBot.class);
-        } catch (RuntimeException noAdapter) {
+        YuniBot yuniBot = botCapabilities.first(YuniBot.class).orElse(null);
+        if (yuniBot == null) {
             return 0;
         }
         return yuniBot.getGroupList()

@@ -4,7 +4,7 @@ import com.yuier.yuni.core.bot.BotGroupInfo;
 import com.yuier.yuni.core.bot.BotGroupMemberInfo;
 import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.YuniBot;
-import com.yuier.yuni.core.util.SpringContextUtil;
+import com.yuier.yuni.core.bot.BotCapabilityRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -25,13 +25,12 @@ public class YuniContactManager {
 
     @Autowired
     YuniContactContainer yuniContactContainer;
+    @Autowired
+    BotCapabilityRegistry botCapabilities;
 
     private YuniBot getYuniBot() {
-        try {
-            return SpringContextUtil.getBean(YuniBot.class);
-        } catch (RuntimeException noBot) {
-            return null;
-        }
+        return botCapabilities == null ? null
+                : botCapabilities.first(YuniBot.class).orElse(null);
     }
 
     public void init() {

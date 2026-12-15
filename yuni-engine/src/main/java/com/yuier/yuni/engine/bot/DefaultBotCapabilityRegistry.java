@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry, BotAvailabilityListener {
 
     private static final List<Class<?>> CAPABILITIES = List.of(
-            MessageSendCapability.class, GroupQueryCapability.class);
+            MessageSendCapability.class, GroupQueryCapability.class, YuniBot.class);
 
     private record Entry(Object instance, Object capability) {
     }

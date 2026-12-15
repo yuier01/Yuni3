@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.BotGroupInfo;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.bot.BotCapabilityRegistry;
 import com.yuier.yuni.core.util.SpringContextUtil;
 import com.yuier.yuni.event.domain.entity.ReceiveMessageEntity;
 import com.yuier.yuni.event.service.ReceiveMessageService;
@@ -39,18 +40,16 @@ public class GroupService {
     private final PluginSystem pluginSystem;
     private final ObjectMapper objectMapper;
     private final ImageRkeyService imageRkeyService;
+    private final BotCapabilityRegistry botCapabilities;
 
     /**
      * 获取群组列表。
      * @return 群组信息列表
      */
     public List<BotGroupInfo> listGroups() {
-        try {
-            YuniBot yuniBot = SpringContextUtil.getBean(YuniBot.class);
-            return yuniBot.getGroupList().orElse(List.of());
-        } catch (RuntimeException noAdapter) {
-            return List.of();
-        }
+        return botCapabilities.first(YuniBot.class)
+                .flatMap(YuniBot::getGroupList)
+                .orElse(List.of());
     }
 
     /**

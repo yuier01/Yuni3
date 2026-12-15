@@ -11,4 +11,9 @@ public interface BotCapabilityRegistry {
     <T> Optional<T> find(BotKey botKey, Class<T> capabilityType);
 
     <T> List<BotKey> keys(Class<T> capabilityType);
+
+    default <T> Optional<T> first(Class<T> capabilityType) {
+        return keys(capabilityType).stream().findFirst()
+                .flatMap(key -> find(key, capabilityType));
+    }
 }
