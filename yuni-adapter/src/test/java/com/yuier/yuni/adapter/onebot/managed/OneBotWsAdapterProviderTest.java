@@ -1,6 +1,7 @@
 package com.yuier.yuni.adapter.onebot.managed;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yuier.yuni.adapter.config.OneBotProperties;
 import com.yuier.yuni.adapter.onebot.OneBotProtocolHandler;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.JsonCodec;
@@ -11,6 +12,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -78,5 +80,29 @@ class OneBotWsAdapterProviderTest {
         assertEquals(10, config.reconnectWaitSeconds());
         assertEquals(null, config.token());
         assertThrows(IllegalArgumentException.class, () -> new OneBotWsConfig("wss://x", null, -1, 1, 1));
+    }
+
+    @Test
+    void resolvesTokenReferenceWithoutPersistingOrEchoingTheLiteral() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        JsonCodec jsonCodec = new JsonCodec(objectMapper);
+        WsClientFactory wsFactory = new WsClientFactory();
+        Function<String, String> environment = name -> "ONEBOT_TEST_TOKEN".equals(name) ? "resolved-token" : null;
+        try {
+            OneBotWsAdapterProvider provider = new OneBotWsAdapterProvider(
+                    objectMapper, new OneBotProtocolHandler(objectMapper, jsonCodec), jsonCodec, wsFactory, environment);
+            YuniBot bot = provider.createBot(BotKey.of("onebot", "10001"),
+                    Map.of("url", "ws://127.0.0.1:1", "token_ref", "env:ONEBOT_TEST_TOKEN"));
+            OneBotProperties bound = (OneBotProperties) ReflectionTestUtils.getField(bot, "properties");
+            assertEquals("resolved-token", bound.getToken());
+
+            assertThrows(IllegalArgumentException.class,
+                    () -> provider.createBot(BotKey.of("onebot", "10001"),
+                            Map.of("url", "ws://127.0.0.1:1", "token_ref", "env:MISSING_TOKEN")));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new OneBotWsConfig("ws://127.0.0.1:1", "literal", "env:ONEBOT_TEST_TOKEN", null, null, null));
+        } finally {
+            wsFactory.close();
+        }
     }
 }

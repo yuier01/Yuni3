@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class BotEventIngressTest {
 
@@ -171,6 +172,38 @@ class BotEventIngressTest {
         assertEquals(2, stats.accepted());
         assertEquals(1, stats.pending(), "被强制中断时队列里剩余的事件仍然可观察");
         assertTrue(stats.terminated());
+    }
+
+    @Test
+    void duplicateRawPayloadsAreDroppedWithinTheWindowAndAcceptedAgainAfterExpiry() throws Exception {
+        BotEventCallback downstream = mock(BotEventCallback.class);
+        List<YuniEvent> received = Collections.synchronizedList(new ArrayList<>());
+        doAnswer(invocation -> received.add(invocation.getArgument(0))).when(downstream).onEvent(any());
+        YuniEvent first = mock(YuniEvent.class);
+        YuniEvent duplicate = mock(YuniEvent.class);
+        YuniEvent different = mock(YuniEvent.class);
+        when(first.getRawJson()).thenReturn("{\"post_type\":\"message\",\"message_id\":1}");
+        when(duplicate.getRawJson()).thenReturn("{\"post_type\":\"message\",\"message_id\":1}");
+        when(different.getRawJson()).thenReturn("{\"post_type\":\"message\",\"message_id\":2}");
+        BotEventIngress ingress = new BotEventIngress(downstream, 10, Duration.ofSeconds(1),
+                Duration.ofMillis(80), 8);
+        BotEventIngress.Channel channel = ingress.openChannel("dedupe");
+
+        channel.onEvent(first);
+        channel.onEvent(duplicate);
+        channel.onEvent(different);
+        assertTrue(await(() -> received.size() == 2));
+        assertEquals(List.of(first, different), received);
+        BotEventIngress.ChannelStats beforeExpiry = channel.stats();
+        assertEquals(2, beforeExpiry.accepted());
+        assertEquals(1, beforeExpiry.duplicates());
+        assertEquals(0, beforeExpiry.rejected());
+
+        Thread.sleep(110);
+        channel.onEvent(duplicate);
+        assertTrue(await(() -> received.size() == 3));
+        assertEquals(List.of(first, different, duplicate), received);
+        ingress.close();
     }
 
     private static boolean await(java.util.function.BooleanSupplier condition) throws InterruptedException {

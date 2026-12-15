@@ -2,6 +2,7 @@ package com.yuier.yuni.adapter.onebot.transport.http;
 
 import com.yuier.yuni.adapter.config.OneBotProperties;
 import com.yuier.yuni.adapter.onebot.transport.OneBotTransport;
+import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.JsonCodec;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
@@ -14,6 +15,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 /**
  * @Title: OneBotHttpTransport
@@ -30,23 +33,39 @@ public class OneBotHttpTransport implements OneBotTransport {
 
     private final OneBotProperties properties;
     private final RestTemplate restTemplate;
+    private final BotKey managedBotKey;
+    private final OneBotHttpEndpointRegistry endpointRegistry;
 
     /** 事件回调（由 OneBotBot 注入） */
     private Consumer<String> eventCallback;
 
     public OneBotHttpTransport(OneBotProperties properties) {
+        this(properties, null, null);
+    }
+
+    public OneBotHttpTransport(OneBotProperties properties,
+                               BotKey managedBotKey,
+                               OneBotHttpEndpointRegistry endpointRegistry) {
         this.properties = properties;
+        this.managedBotKey = managedBotKey;
+        this.endpointRegistry = endpointRegistry;
         this.restTemplate = new RestTemplate();
     }
 
     @Override
     public CompletableFuture<Void> connect() {
+        if (managedBotKey != null && endpointRegistry != null) {
+            endpointRegistry.register(managedBotKey, this);
+        }
         log.info("[OneBotHttpTransport] HTTP 传输层就绪，等待 OneBot 事件推送");
         return CompletableFuture.completedFuture(null);
     }
 
     @Override
     public CompletableFuture<Void> disconnect() {
+        if (managedBotKey != null && endpointRegistry != null) {
+            endpointRegistry.unregister(managedBotKey, this);
+        }
         log.info("[OneBotHttpTransport] HTTP 传输层已断开");
         return CompletableFuture.completedFuture(null);
     }
@@ -56,6 +75,9 @@ public class OneBotHttpTransport implements OneBotTransport {
         String url = properties.getHttpUrl() + "/" + action;
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        if (properties.getToken() != null && !properties.getToken().isBlank()) {
+            headers.setBearerAuth(properties.getToken());
+        }
 
         HttpEntity<Map<String, Object>> request = new HttpEntity<>(
                 params != null ? params : new HashMap<>(), headers);
@@ -73,7 +95,26 @@ public class OneBotHttpTransport implements OneBotTransport {
 
     @Override
     public boolean isConnected() {
-        return true; // HTTP 无连接，始终可用
+        if (managedBotKey == null || endpointRegistry == null) {
+            return true; // 旧 HTTP 路径无连接概念
+        }
+        return endpointRegistry.find(managedBotKey).map(transport -> transport == this).orElse(false);
+    }
+
+    /**
+     * 校验受管 HTTP 端点收到的 Bearer 令牌；未配置令牌时保持旧行为允许访问。
+     */
+    public boolean acceptsBearerToken(String authorization) {
+        String expected = properties.getToken();
+        if (expected == null || expected.isBlank()) {
+            return true;
+        }
+        if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return false;
+        }
+        String supplied = authorization.substring(7).trim();
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8));
     }
 
     /**

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.adapter.onebot.OneBotBot;
 import com.yuier.yuni.adapter.onebot.OneBotProtocolHandler;
 import com.yuier.yuni.adapter.onebot.managed.OneBotWsAdapterProvider;
+import com.yuier.yuni.adapter.onebot.managed.OneBotHttpAdapterProvider;
+import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpEndpointRegistry;
 import com.yuier.yuni.adapter.onebot.transport.OneBotTransport;
 import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpTransport;
 import com.yuier.yuni.adapter.onebot.transport.ws.OneBotWsTransport;
@@ -50,18 +52,24 @@ public class OneBotAdapterAutoConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
     public WsClientFactory oneBotWsClientFactory() {
         return new WsClientFactory();
     }
 
     @Bean
-    @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
     public AdapterProvider oneBotWsAdapterProvider(ObjectMapper objectMapper,
                                                     OneBotProtocolHandler protocolHandler,
                                                     JsonCodec jsonCodec,
                                                     WsClientFactory wsClientFactory) {
         return new OneBotWsAdapterProvider(objectMapper, protocolHandler, jsonCodec, wsClientFactory);
+    }
+
+    @Bean
+    public AdapterProvider oneBotHttpAdapterProvider(ObjectMapper objectMapper,
+                                                      OneBotProtocolHandler protocolHandler,
+                                                      JsonCodec jsonCodec,
+                                                      OneBotHttpEndpointRegistry endpoints) {
+        return new OneBotHttpAdapterProvider(objectMapper, protocolHandler, jsonCodec, endpoints);
     }
 
     /**

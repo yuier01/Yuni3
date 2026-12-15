@@ -16,5 +16,6 @@ public record AdapterStatus(String instanceId,
                             long revision,
                             int pendingEvents,
                             long rejectedEvents,
+                            long duplicateEvents,
                             String lastError) {
 }

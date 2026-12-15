@@ -14,6 +14,7 @@ import com.yuier.yuni.runtime.transport.ws.WsClientFactory;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * 按实例配置创建 OneBot WS Bot。每次调用都有独立的属性对象、传输对象和 Bot，
@@ -25,15 +26,25 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
     private final OneBotProtocolHandler protocolHandler;
     private final JsonCodec jsonCodec;
     private final WsClientFactory wsClientFactory;
+    private final Function<String, String> environmentResolver;
 
     public OneBotWsAdapterProvider(ObjectMapper objectMapper,
                                    OneBotProtocolHandler protocolHandler,
                                    JsonCodec jsonCodec,
                                    WsClientFactory wsClientFactory) {
+        this(objectMapper, protocolHandler, jsonCodec, wsClientFactory, System::getenv);
+    }
+
+    OneBotWsAdapterProvider(ObjectMapper objectMapper,
+                            OneBotProtocolHandler protocolHandler,
+                            JsonCodec jsonCodec,
+                            WsClientFactory wsClientFactory,
+                            Function<String, String> environmentResolver) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.protocolHandler = Objects.requireNonNull(protocolHandler, "protocolHandler");
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec");
         this.wsClientFactory = Objects.requireNonNull(wsClientFactory, "wsClientFactory");
+        this.environmentResolver = Objects.requireNonNull(environmentResolver, "environmentResolver");
     }
 
     @Override
@@ -52,13 +63,25 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
         }
         OneBotProperties properties = new OneBotProperties();
         properties.setMode("ws");
-        properties.setToken(config.token());
+        properties.setToken(resolveToken(config));
         properties.getWs().setUrl(config.url());
         properties.getWs().setHeartbeatInterval(config.heartbeatInterval());
         properties.getWs().setTimeout(config.timeout());
         properties.getWs().setReconnectWaitSeconds(config.reconnectWaitSeconds());
         OneBotWsTransport transport = new OneBotWsTransport(properties, jsonCodec, wsClientFactory);
         return new OneBotBot(properties, protocolHandler, transport, jsonCodec, botKey.botId());
+    }
+
+    private String resolveToken(OneBotWsConfig config) {
+        if (config.tokenRef() == null) {
+            return config.token();
+        }
+        String variable = config.tokenRef().substring(4);
+        String value = environmentResolver.apply(variable);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("token_ref 指向的环境变量未设置或为空: " + variable);
+        }
+        return value;
     }
 
     /**

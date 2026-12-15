@@ -11,9 +11,18 @@ import java.net.URI;
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record OneBotWsConfig(String url,
                              String token,
+                             String tokenRef,
                              Integer heartbeatInterval,
                              Integer timeout,
                              Integer reconnectWaitSeconds) {
+
+    public OneBotWsConfig(String url,
+                          String token,
+                          Integer heartbeatInterval,
+                          Integer timeout,
+                          Integer reconnectWaitSeconds) {
+        this(url, token, null, heartbeatInterval, timeout, reconnectWaitSeconds);
+    }
 
     public OneBotWsConfig {
         if (url == null || url.isBlank()) {
@@ -31,6 +40,15 @@ public record OneBotWsConfig(String url,
         reconnectWaitSeconds = reconnectWaitSeconds == null ? 10 : positive(reconnectWaitSeconds, "reconnectWaitSeconds");
         if (token != null && token.isBlank()) {
             token = null;
+        }
+        if (tokenRef != null && tokenRef.isBlank()) {
+            tokenRef = null;
+        }
+        if (token != null && tokenRef != null) {
+            throw new IllegalArgumentException("token 与 token_ref 不能同时配置");
+        }
+        if (tokenRef != null && (!tokenRef.startsWith("env:") || tokenRef.length() == 4)) {
+            throw new IllegalArgumentException("token_ref 目前只支持 env:环境变量名");
         }
     }
 

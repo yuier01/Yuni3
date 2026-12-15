@@ -574,14 +574,16 @@ public final class AdapterSupervisor {
         }
         int pendingEvents = 0;
         long rejectedEvents = 0;
+        long duplicateEvents = 0;
         if (managed.channel != null) {
             BotEventIngress.ChannelStats stats = managed.channel.stats();
             pendingEvents = stats.pending();
             rejectedEvents = stats.rejected();
+            duplicateEvents = stats.duplicates();
         }
         return new AdapterStatus(managed.spec.instanceId(), managed.spec.protocolType(), managed.spec.botKey(),
                 managed.generation.id(), managed.generation.state(), managed.enabled, managed.revision,
-                pendingEvents, rejectedEvents, error);
+                pendingEvents, rejectedEvents, duplicateEvents, error);
     }
 
     private static AdapterOperationException wrap(String message, RuntimeException error) {

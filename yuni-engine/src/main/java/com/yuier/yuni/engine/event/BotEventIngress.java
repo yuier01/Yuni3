@@ -6,10 +6,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HexFormat;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,11 +43,21 @@ public final class BotEventIngress implements AutoCloseable {
     private final BotEventCallback downstream;
     private final int queueCapacity;
     private final Duration closeTimeout;
+    private final Duration dedupeWindow;
+    private final int dedupeCapacity;
     private final Set<Channel> channels = ConcurrentHashMap.newKeySet();
     private final Object lifecycleLock = new Object();
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public BotEventIngress(BotEventCallback downstream, int queueCapacity, Duration closeTimeout) {
+        this(downstream, queueCapacity, closeTimeout, Duration.ofMinutes(5), 4096);
+    }
+
+    public BotEventIngress(BotEventCallback downstream,
+                           int queueCapacity,
+                           Duration closeTimeout,
+                           Duration dedupeWindow,
+                           int dedupeCapacity) {
         this.downstream = Objects.requireNonNull(downstream, "downstream");
         if (queueCapacity <= 0) {
             throw new IllegalArgumentException("queueCapacity must be positive");
@@ -50,6 +67,14 @@ public final class BotEventIngress implements AutoCloseable {
         if (closeTimeout.isNegative()) {
             throw new IllegalArgumentException("closeTimeout must not be negative");
         }
+        this.dedupeWindow = Objects.requireNonNull(dedupeWindow, "dedupeWindow");
+        if (dedupeWindow.isNegative()) {
+            throw new IllegalArgumentException("dedupeWindow must not be negative");
+        }
+        if (dedupeCapacity <= 0) {
+            throw new IllegalArgumentException("dedupeCapacity must be positive");
+        }
+        this.dedupeCapacity = dedupeCapacity;
     }
 
     /**
@@ -109,11 +134,13 @@ public final class BotEventIngress implements AutoCloseable {
         private final Deque<YuniEvent> queue = new ArrayDeque<>();
         private final Thread worker;
         private final long capacity;
+        private final Map<String, Long> recentPayloads = new LinkedHashMap<>(64, 0.75f, true);
 
         private boolean accepting = true;
         private boolean terminated;
         private long accepted;
         private long rejected;
+        private long duplicates;
 
         private Channel(String name, long capacity) {
             this.name = name;
@@ -137,6 +164,8 @@ public final class BotEventIngress implements AutoCloseable {
             try {
                 if (!accepting || queue.size() >= capacity) {
                     rejectedNow = ++rejected;
+                } else if (isDuplicate(event)) {
+                    duplicates++;
                 } else {
                     queue.addLast(event);
                     accepted++;
@@ -191,7 +220,7 @@ public final class BotEventIngress implements AutoCloseable {
         public ChannelStats stats() {
             lock.lock();
             try {
-                return new ChannelStats(name, queue.size(), accepted, rejected,
+                return new ChannelStats(name, queue.size(), accepted, rejected, duplicates,
                         accepting, terminated, worker.isAlive());
             } finally {
                 lock.unlock();
@@ -200,6 +229,34 @@ public final class BotEventIngress implements AutoCloseable {
 
         public String name() {
             return name;
+        }
+
+        private boolean isDuplicate(YuniEvent event) {
+            String rawJson = event.getRawJson();
+            if (rawJson == null || rawJson.isBlank() || dedupeWindow.isZero()) {
+                return false;
+            }
+            long now = System.nanoTime();
+            long windowNanos = dedupeWindow.toNanos();
+            Iterator<Map.Entry<String, Long>> iterator = recentPayloads.entrySet().iterator();
+            while (iterator.hasNext()) {
+                Map.Entry<String, Long> eldest = iterator.next();
+                if (now - eldest.getValue() <= windowNanos) {
+                    break;
+                }
+                iterator.remove();
+            }
+            String digest = digest(rawJson);
+            if (recentPayloads.containsKey(digest)) {
+                return true;
+            }
+            recentPayloads.put(digest, now);
+            while (recentPayloads.size() > dedupeCapacity) {
+                Iterator<String> oldest = recentPayloads.keySet().iterator();
+                oldest.next();
+                oldest.remove();
+            }
+            return false;
         }
 
         private void interruptWorker() {
@@ -253,10 +310,20 @@ public final class BotEventIngress implements AutoCloseable {
         }
     }
 
+    private static String digest(String rawJson) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(rawJson.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("JVM 不提供 SHA-256", e);
+        }
+    }
+
     public record ChannelStats(String name,
                                int pending,
                                long accepted,
                                long rejected,
+                               long duplicates,
                                boolean accepting,
                                boolean terminated,
                                boolean workerAlive) {
