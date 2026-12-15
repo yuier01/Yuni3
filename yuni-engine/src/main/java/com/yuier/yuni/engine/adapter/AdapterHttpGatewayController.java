@@ -23,8 +23,8 @@ public class AdapterHttpGatewayController {
     }
 
     @PostMapping("/{protocol}/{botId}")
-    public ResponseEntity<String> receive(@PathVariable String protocol,
-                                          @PathVariable String botId,
+    public ResponseEntity<String> receive(@PathVariable("protocol") String protocol,
+                                          @PathVariable("botId") String botId,
                                           @RequestHeader(value = "Authorization", required = false) String authorization,
                                           @RequestBody String body) {
         AdapterHttpGateway.Handler handler = gateway.find(protocol, botId).orElse(null);
