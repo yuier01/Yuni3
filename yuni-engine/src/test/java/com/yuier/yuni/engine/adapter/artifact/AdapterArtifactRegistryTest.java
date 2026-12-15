@@ -23,6 +23,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -44,6 +45,30 @@ class AdapterArtifactRegistryTest {
 
     @TempDir
     Path temporary;
+
+    @Test
+    void scansDropInDirectoryIdempotentlyAndSkipsBrokenArtifacts() throws Exception {
+        Path dropIn = temporary.resolve("adapter");
+        Files.createDirectories(dropIn);
+        Files.copy(buildProviderJar("1.0.0", "dropin"), dropIn.resolve("onebot.zip.jar"),
+                StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(dropIn.resolve("broken.jar"), "not a jar");
+        Files.writeString(dropIn.resolve("readme.txt"), "ignored");
+        AdapterArtifactRegistry registry = new AdapterArtifactRegistry(
+                temporary.resolve("artifacts"), new ObjectMapper(), List.of());
+        try {
+            registry.scanDirectory(dropIn);
+            assertEquals(1, registry.list().size());
+            assertTrue(registry.list().get(0).active());
+            assertEquals("dropin", registry.resolve("echo").createBot(
+                    BotKey.of("echo", "1"), Map.of())
+                    .sendMessage(mock(MessageTarget.class), mock(MessageChain.class)).getMessageId());
+            registry.scanDirectory(dropIn);
+            assertEquals(1, registry.list().size(), "重复扫描不能重复安装同一制品");
+        } finally {
+            registry.close();
+        }
+    }
 
     @Test
     void installActivateUpgradeRollbackRestoreAndUninstallProviderArtifacts() throws Exception {

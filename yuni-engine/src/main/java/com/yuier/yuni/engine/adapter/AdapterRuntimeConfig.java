@@ -44,10 +44,13 @@ public class AdapterRuntimeConfig {
     public AdapterArtifactRegistry adapterArtifactRegistry(
             ObjectMapper objectMapper,
             ObjectProvider<AdapterProvider> builtinProviders,
-            @Value("${yuni.adapter.artifact-directory:data/adapter-artifacts}") String artifactDirectory)
+            @Value("${yuni.adapter.artifact-directory:data/adapter-artifacts}") String artifactDirectory,
+            @Value("${yuni.adapter.directory:adapter}") String dropInDirectory)
             throws IOException {
-        return new AdapterArtifactRegistry(Path.of(artifactDirectory), objectMapper,
+        AdapterArtifactRegistry registry = new AdapterArtifactRegistry(Path.of(artifactDirectory), objectMapper,
                 builtinProviders.orderedStream().toList());
+        registry.scanDirectory(Path.of(dropInDirectory));
+        return registry;
     }
 
     @Bean(destroyMethod = "shutdown")

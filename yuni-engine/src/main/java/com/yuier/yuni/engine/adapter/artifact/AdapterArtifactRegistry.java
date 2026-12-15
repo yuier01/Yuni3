@@ -112,6 +112,36 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
     }
 
     /**
+     * 扫描部署目录顶层的 jar 制品并安装。目录不存在视为没有待安装制品；
+     * 单个损坏或不兼容的 jar 只记录日志，不影响其他适配器和系统启动。
+     * 激活优先级仍由已有激活指针决定，不会因为重复扫描改变当前版本。
+     */
+    public void scanDirectory(Path directory) {
+        if (directory == null || !Files.isDirectory(directory)) {
+            return;
+        }
+        List<Path> jars;
+        try (Stream<Path> files = Files.list(directory)) {
+            jars = files.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().endsWith(".jar"))
+                    .sorted()
+                    .toList();
+        } catch (IOException e) {
+            log.warn("扫描适配器目录失败 {}: {}", directory, e.getMessage());
+            return;
+        }
+        for (Path jar : jars) {
+            try {
+                AdapterArtifactInfo info = install(jar);
+                log.info("启动扫描已登记适配器制品: {}@{} digest={} active={}",
+                        info.id(), info.version(), info.digest(), info.active());
+            } catch (RuntimeException e) {
+                log.warn("跳过不可用的适配器制品 {}: {}", jar, e.getMessage());
+            }
+        }
+    }
+
+    /**
      * 激活一个已安装版本，后续创建的新代际使用该提供者；现有实例不变。
      */
     public synchronized AdapterArtifactInfo activate(String digest) {
