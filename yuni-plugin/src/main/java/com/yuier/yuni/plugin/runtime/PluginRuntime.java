@@ -579,6 +579,7 @@ public final class PluginRuntime {
             PluginFiberModule module = new PluginFiberModule(fiber);
             ModuleGeneration generation = moduleHost.create(
                     new ModuleDescriptor("plugin:" + fiber.getId(), "loaded"), ignored -> module);
+            fiber.bindWorkTracker(generation.context().work());
             generation.start();
             generation.activate();
             generations.put(fiber.getId(), new PluginGeneration(generation, module));
@@ -594,7 +595,10 @@ public final class PluginRuntime {
             return fiber.dispose();
         }
         try {
-            managed.generation.stop(java.time.Duration.ZERO);
+            var result = managed.generation.stop(java.time.Duration.ofSeconds(5));
+            if (result.outcome() == com.yuier.yuni.runtime.module.StopOutcome.DRAIN_TIMED_OUT) {
+                return List.of("等待插件在途工作排空超时，剩余 " + result.remainingWork() + " 项");
+            }
             return managed.module.failures();
         } catch (ModuleLifecycleException error) {
             List<String> failures = managed.module.failures();

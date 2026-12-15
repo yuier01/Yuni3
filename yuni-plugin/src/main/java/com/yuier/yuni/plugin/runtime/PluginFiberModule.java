@@ -24,9 +24,13 @@ final class PluginFiberModule implements ModuleInstance {
 
     @Override
     public void close() {
-        failures = List.copyOf(fiber.dispose());
-        if (!failures.isEmpty()) {
-            throw new IllegalStateException("插件效果清理失败: " + failures);
+        try {
+            failures = List.copyOf(fiber.dispose());
+            if (!failures.isEmpty()) {
+                throw new IllegalStateException("插件效果清理失败: " + failures);
+            }
+        } finally {
+            fiber.bindWorkTracker(null);
         }
     }
 

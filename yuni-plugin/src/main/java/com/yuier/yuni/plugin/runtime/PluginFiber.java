@@ -2,6 +2,7 @@ package com.yuier.yuni.plugin.runtime;
 
 import com.yuier.yuni.plugin.api.PluginMetadata;
 import com.yuier.yuni.plugin.api.YuniPlugin;
+import com.yuier.yuni.runtime.module.WorkTracker;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -88,6 +89,9 @@ public final class PluginFiber {
     /** FAILED 状态的失败原因；其他状态为 {@code null}。 */
     private final AtomicReference<Throwable> failureCause = new AtomicReference<>();
 
+    /** 插件处理器执行时的在途计数；成功激活后由 ModuleHost 代际绑定。 */
+    private volatile WorkTracker workTracker;
+
     /**
      * 是否已调用过 {@link #dispose()}。
      *
@@ -161,6 +165,15 @@ public final class PluginFiber {
      */
     public boolean isServiceable() {
         return state.get().isServiceable();
+    }
+
+    void bindWorkTracker(WorkTracker tracker) {
+        this.workTracker = tracker;
+    }
+
+    WorkTracker.WorkRegistration enterWork() {
+        WorkTracker tracker = this.workTracker;
+        return tracker == null ? null : tracker.enter();
     }
 
     /**

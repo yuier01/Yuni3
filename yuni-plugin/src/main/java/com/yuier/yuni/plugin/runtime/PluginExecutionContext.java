@@ -1,5 +1,7 @@
 package com.yuier.yuni.plugin.runtime;
 
+import com.yuier.yuni.runtime.module.WorkTracker;
+
 /**
  * 以插件类加载器作为线程上下文类加载器执行插件代码。
  *
@@ -27,19 +29,22 @@ public final class PluginExecutionContext {
         if (action == null) {
             throw new IllegalArgumentException("执行体不能为 null");
         }
+        WorkTracker.WorkRegistration work = fiber == null ? null : fiber.enterWork();
         ClassLoader target = fiber == null ? null : fiber.getClassLoader();
-        if (target == null) {
-            action.run();
-            return;
-        }
-
         Thread thread = Thread.currentThread();
         ClassLoader previous = thread.getContextClassLoader();
-        thread.setContextClassLoader(target);
+        if (target != null) {
+            thread.setContextClassLoader(target);
+        }
         try {
             action.run();
         } finally {
-            thread.setContextClassLoader(previous);
+            if (target != null) {
+                thread.setContextClassLoader(previous);
+            }
+            if (work != null) {
+                work.close();
+            }
         }
     }
 
