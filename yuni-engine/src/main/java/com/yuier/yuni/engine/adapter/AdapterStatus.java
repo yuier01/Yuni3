@@ -12,6 +12,7 @@ public record AdapterStatus(String instanceId,
                             BotKey botKey,
                             ModuleGenerationId generationId,
                             ModuleState state,
+                            boolean enabled,
                             long revision,
                             String lastError) {
 }

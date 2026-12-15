@@ -13,6 +13,7 @@ import com.yuier.yuni.runtime.module.ModuleState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -20,13 +21,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.HashSet;
 
 /**
  * 适配器实例的编排器。
  *
  * <p>管理操作通过一个串行锁串行化。配置修改先创建并启动候选代际，候选成功后才
- * 把稳定句柄切换到它，再停止旧代际；候选失败不会改变当前绑定。这里只管理
- * 进程内实例的期望配置，不负责持久化和网络数据面。</p>
+ * 把稳定句柄切换到它，再停止旧代际；候选失败不会改变当前绑定。注入期望状态
+ * 存储后，增删改启停会同步保存期望配置，启动时可据此恢复；网络数据面仍由其他
+ * 基础设施负责。</p>
  */
 public final class AdapterSupervisor {
 
@@ -38,6 +43,7 @@ public final class AdapterSupervisor {
     private final Object eventCallback;
     private final Duration startTimeout;
     private final Duration drainTimeout;
+    private final AdapterDesiredStateStore stateStore;
     private final Map<String, ManagedInstance> instances = new LinkedHashMap<>();
 
     public AdapterSupervisor(ModuleHost moduleHost,
@@ -46,6 +52,16 @@ public final class AdapterSupervisor {
                              Object eventCallback,
                              Duration startTimeout,
                              Duration drainTimeout) {
+        this(moduleHost, botRegistry, providers, eventCallback, startTimeout, drainTimeout, null);
+    }
+
+    public AdapterSupervisor(ModuleHost moduleHost,
+                             BotRegistry botRegistry,
+                             List<AdapterProvider> providers,
+                             Object eventCallback,
+                             Duration startTimeout,
+                             Duration drainTimeout,
+                             AdapterDesiredStateStore stateStore) {
         this.moduleHost = Objects.requireNonNull(moduleHost, "moduleHost");
         this.botRegistry = Objects.requireNonNull(botRegistry, "botRegistry");
         this.eventCallback = eventCallback;
@@ -63,6 +79,7 @@ public final class AdapterSupervisor {
             }
         }
         this.providers = Map.copyOf(byProtocol);
+        this.stateStore = stateStore;
     }
 
     /**
@@ -86,7 +103,20 @@ public final class AdapterSupervisor {
             throw wrap("创建适配器实例失败: " + spec.instanceId(), error);
         }
         ManagedInstance managed = new ManagedInstance(spec, registration, candidate.generation);
+        managed.enabled = true;
         instances.put(spec.instanceId(), managed);
+        try {
+            persistSnapshot();
+        } catch (RuntimeException persistError) {
+            instances.remove(spec.instanceId());
+            botRegistry.remove(registration);
+            try {
+                candidate.generation.stop(Duration.ZERO);
+            } catch (RuntimeException cleanupError) {
+                persistError.addSuppressed(cleanupError);
+            }
+            throw persistError;
+        }
         try {
             YuniBot bot = activate(candidate);
             registration.bind(bot);
@@ -107,10 +137,18 @@ public final class AdapterSupervisor {
         ManagedInstance managed = require(instanceId);
         ModuleState state = managed.generation.state();
         if (state == ModuleState.ACTIVE || state == ModuleState.READY) {
+            if (!managed.enabled) {
+                managed.enabled = true;
+                persistOrRollback(managed, false);
+            }
             return status(managed);
         }
         if (state != ModuleState.STOPPED && state != ModuleState.FAILED) {
             throw new AdapterOperationException("实例当前状态不能启动: " + state);
+        }
+        if (!managed.enabled) {
+            managed.enabled = true;
+            persistOrRollback(managed, false);
         }
         AdapterProvider provider = providerFor(managed.spec.protocolType());
         Candidate candidate = prepare(provider, managed.spec);
@@ -137,9 +175,21 @@ public final class AdapterSupervisor {
         AdapterInstanceSpec newSpec = managed.spec.withConfiguration(configuration);
         ModuleState currentState = managed.generation.state();
         if (currentState == ModuleState.STOPPED || currentState == ModuleState.FAILED) {
+            AdapterInstanceSpec previousSpec = managed.spec;
+            long previousRevision = managed.revision;
             managed.spec = newSpec;
             managed.revision++;
-            return start(instanceId);
+            try {
+                persistSnapshot();
+            } catch (RuntimeException persistError) {
+                managed.spec = previousSpec;
+                managed.revision = previousRevision;
+                throw persistError;
+            }
+            if (managed.enabled) {
+                return start(instanceId);
+            }
+            return status(managed);
         }
         if (currentState != ModuleState.ACTIVE) {
             throw new AdapterOperationException("只有 ACTIVE、STOPPED 或 FAILED 实例可以修改配置，当前: " + currentState);
@@ -155,11 +205,22 @@ public final class AdapterSupervisor {
         }
 
         ModuleGeneration oldGeneration = managed.generation;
+        long newRevision = managed.revision + 1;
+        try {
+            persistSnapshotWith(managed, newSpec, true, newRevision);
+        } catch (RuntimeException persistError) {
+            try {
+                candidate.generation.stop(Duration.ZERO);
+            } catch (RuntimeException cleanupError) {
+                persistError.addSuppressed(cleanupError);
+            }
+            throw persistError;
+        }
         managed.registration.bind(candidateBot);
         managed.bot = candidateBot;
         managed.generation = candidate.generation;
         managed.spec = newSpec;
-        managed.revision++;
+        managed.revision = newRevision;
         managed.lastError = null;
 
         try {
@@ -181,11 +242,17 @@ public final class AdapterSupervisor {
         ModuleState state = managed.generation.state();
         if (state == ModuleState.STOPPED || state == ModuleState.FAILED) {
             managed.bot = null;
+            if (managed.enabled) {
+                managed.enabled = false;
+                persistSnapshot();
+            }
             return status(managed);
         }
         if (managed.bot != null) {
             managed.registration.unbind(managed.bot);
         }
+        managed.enabled = false;
+        RuntimeException stopFailure = null;
         try {
             managed.generation.stop(drainTimeout);
             managed.bot = null;
@@ -193,7 +260,18 @@ public final class AdapterSupervisor {
         } catch (RuntimeException error) {
             managed.bot = null;
             managed.lastError = error.getMessage();
-            throw wrap("停止适配器实例失败: " + instanceId, error);
+            stopFailure = error;
+        }
+        try {
+            persistSnapshot();
+        } catch (RuntimeException persistError) {
+            if (stopFailure != null) {
+                persistError.addSuppressed(stopFailure);
+            }
+            throw persistError;
+        }
+        if (stopFailure != null) {
+            throw wrap("停止适配器实例失败: " + instanceId, stopFailure);
         }
         return status(managed);
     }
@@ -215,6 +293,15 @@ public final class AdapterSupervisor {
         } finally {
             botRegistry.remove(managed.registration);
         }
+        try {
+            persistSnapshot();
+        } catch (RuntimeException persistError) {
+            if (failure == null) {
+                failure = persistError;
+            } else {
+                failure.addSuppressed(persistError);
+            }
+        }
         log.info("适配器实例已删除: {}", instanceId);
         if (failure != null) {
             throw wrap("删除适配器实例时旧代际清理失败: " + instanceId, failure);
@@ -225,9 +312,127 @@ public final class AdapterSupervisor {
         return status(require(instanceId));
     }
 
+    /**
+     * 从存储恢复上次保存的期望状态。返回 empty 表示从未初始化过状态存储；
+     * 返回包含空列表的 Optional 表示用户已经明确删除了全部实例。
+     *
+     * <p>保存为启用的实例恢复时尝试启动；失败保留在列表中供状态查询和重试。
+     * 保存为停用的实例只重建空的资源作用域并保持 STOPPED，不建立上游连接。</p>
+     */
+    public synchronized Optional<List<AdapterStatus>> restoreDesired() {
+        if (stateStore == null) {
+            return Optional.empty();
+        }
+        Optional<List<AdapterDesiredState>> loaded;
+        try {
+            loaded = stateStore.load();
+        } catch (IOException | RuntimeException error) {
+            throw new AdapterOperationException("读取适配器期望状态失败", error);
+        }
+        if (loaded.isEmpty()) {
+            return Optional.empty();
+        }
+        List<AdapterDesiredState> desiredStates = loaded.get();
+        Set<String> ids = new HashSet<>();
+        Set<BotKey> botKeys = new HashSet<>();
+        for (AdapterDesiredState desired : desiredStates) {
+            AdapterInstanceSpec spec = desired.spec();
+            if (!ids.add(spec.instanceId())) {
+                throw new AdapterOperationException("期望状态包含重复实例: " + spec.instanceId());
+            }
+            if (!botKeys.add(spec.botKey())) {
+                throw new AdapterOperationException("期望状态包含重复机器人键: " + spec.botKey());
+            }
+            providerFor(spec.protocolType());
+            if (instances.containsKey(spec.instanceId())) {
+                throw new AdapterOperationException("恢复时期望实例已经存在: " + spec.instanceId());
+            }
+            if (botRegistry.find(spec.botKey()).isPresent()) {
+                throw new AdapterOperationException("恢复时机器人键已经注册: " + spec.botKey());
+            }
+        }
+
+        List<String> restoredIds = new ArrayList<>();
+        for (AdapterDesiredState desired : desiredStates) {
+            AdapterInstanceSpec spec = desired.spec();
+            AdapterProvider provider = providerFor(spec.protocolType());
+            BotRegistry.Registration registration = botRegistry.register(spec.botKey());
+            Candidate candidate;
+            try {
+                candidate = prepare(provider, spec);
+            } catch (RuntimeException error) {
+                botRegistry.remove(registration);
+                log.error("恢复适配器实例 {} 创建代际失败", spec.instanceId(), error);
+                continue;
+            }
+            ManagedInstance managed = new ManagedInstance(spec, registration, candidate.generation);
+            managed.enabled = desired.enabled();
+            managed.revision = desired.revision();
+            instances.put(spec.instanceId(), managed);
+            restoredIds.add(spec.instanceId());
+            if (!desired.enabled()) {
+                try {
+                    candidate.generation.stop(Duration.ZERO);
+                } catch (RuntimeException error) {
+                    managed.lastError = error.getMessage();
+                    log.error("恢复停用实例 {} 时清理空代际失败", spec.instanceId(), error);
+                }
+                continue;
+            }
+            try {
+                YuniBot bot = activate(candidate);
+                registration.bind(bot);
+                managed.bot = bot;
+            } catch (RuntimeException error) {
+                managed.lastError = error.getMessage();
+                log.error("恢复启用实例 {} 启动失败，保留为 FAILED 供重试", spec.instanceId(), error);
+            }
+        }
+        List<AdapterStatus> statuses = new ArrayList<>();
+        for (String instanceId : restoredIds) {
+            statuses.add(status(instances.get(instanceId)));
+        }
+        return Optional.of(List.copyOf(statuses));
+    }
+
     public boolean supports(String protocolType) {
         return protocolType != null
                 && providers.containsKey(protocolType.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private void persistOrRollback(ManagedInstance managed, boolean previousEnabled) {
+        try {
+            persistSnapshot();
+        } catch (RuntimeException persistError) {
+            managed.enabled = previousEnabled;
+            throw persistError;
+        }
+    }
+
+    private void persistSnapshot() {
+        persistSnapshotWith(null, null, false, 0);
+    }
+
+    private void persistSnapshotWith(ManagedInstance target,
+                                     AdapterInstanceSpec targetSpec,
+                                     boolean targetEnabled,
+                                     long targetRevision) {
+        if (stateStore == null) {
+            return;
+        }
+        List<AdapterDesiredState> states = new ArrayList<>();
+        for (ManagedInstance managed : instances.values()) {
+            if (managed == target) {
+                states.add(new AdapterDesiredState(targetSpec, targetEnabled, targetRevision));
+            } else {
+                states.add(new AdapterDesiredState(managed.spec, managed.enabled, managed.revision));
+            }
+        }
+        try {
+            stateStore.save(List.copyOf(states));
+        } catch (IOException | RuntimeException error) {
+            throw new AdapterOperationException("保存适配器期望状态失败", error);
+        }
     }
 
     public synchronized List<AdapterStatus> list() {
@@ -244,16 +449,23 @@ public final class AdapterSupervisor {
      */
     public synchronized void shutdown() {
         AdapterOperationException failure = null;
-        for (String instanceId : List.copyOf(instances.keySet())) {
+        for (ManagedInstance managed : instances.values()) {
             try {
-                delete(instanceId);
+                if (managed.bot != null) {
+                    managed.registration.unbind(managed.bot);
+                }
+                managed.generation.stop(drainTimeout);
             } catch (RuntimeException error) {
                 if (failure == null) {
                     failure = new AdapterOperationException("关闭适配器编排器时发生错误");
                 }
                 failure.addSuppressed(error);
+            } finally {
+                managed.bot = null;
+                botRegistry.remove(managed.registration);
             }
         }
+        instances.clear();
         if (failure != null) {
             log.error("关闭适配器编排器时存在失败实例", failure);
         }
@@ -315,7 +527,7 @@ public final class AdapterSupervisor {
             error = managed.generation.failure().map(Throwable::getMessage).orElse(null);
         }
         return new AdapterStatus(managed.spec.instanceId(), managed.spec.protocolType(), managed.spec.botKey(),
-                managed.generation.id(), managed.generation.state(), managed.revision, error);
+                managed.generation.id(), managed.generation.state(), managed.enabled, managed.revision, error);
     }
 
     private static AdapterOperationException wrap(String message, RuntimeException error) {
@@ -339,6 +551,7 @@ public final class AdapterSupervisor {
         private final BotRegistry.Registration registration;
         private ModuleGeneration generation;
         private YuniBot bot;
+        private boolean enabled;
         private long revision = 1;
         private String lastError;
 

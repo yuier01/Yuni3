@@ -2,6 +2,7 @@ package com.yuier.yuni.contact.manage;
 
 import com.yuier.yuni.core.bot.BotGroupInfo;
 import com.yuier.yuni.core.bot.BotGroupMemberInfo;
+import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.util.SpringContextUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -54,6 +55,10 @@ public class YuniContactManager {
      * 初始化群组 ID 集合
      */
     private void initGroupIdSet() {
+        if (!botOnline()) {
+            log.warn("机器人当前没有在线连接，跳过群组缓存初始化");
+            return;
+        }
         getYuniBot().getGroupList().ifPresent(groupList -> {
             for (BotGroupInfo groupInfo : groupList) {
                 yuniContactContainer.addGroupId(groupInfo.getGroupId());
@@ -65,6 +70,9 @@ public class YuniContactManager {
      * 初始化成员群组映射
      */
     private void initMemberGroupMap() {
+        if (!botOnline()) {
+            return;
+        }
         yuniContactContainer.getGroupIdSet().forEach(groupId -> {
             getYuniBot().getGroupMemberList(groupId.toString()).ifPresent(memberList -> {
                 for (BotGroupMemberInfo memberInfo : memberList) {
@@ -72,6 +80,11 @@ public class YuniContactManager {
                 }
             });
         });
+    }
+
+    private boolean botOnline() {
+        YuniBot bot = getYuniBot();
+        return bot != null && bot.getStatus() == BotStatus.ONLINE;
     }
 
     // 根据用户 ID 查找用户所在的群组

@@ -229,6 +229,52 @@ class AdapterSupervisorTest {
         }
     }
 
+    @Test
+    void persistsDesiredStateAndRestoresActiveAndDisabledInstancesOnNextRun() {
+        InMemoryStateStore store = new InMemoryStateStore();
+        FakeProvider firstProvider = new FakeProvider();
+        Fixture firstRun = new Fixture(firstProvider, Duration.ofMillis(100), store);
+        firstRun.supervisor.add(spec("first", "10001", Map.of("value", 1)));
+        firstRun.supervisor.add(spec("second", "10002", Map.of("value", 1)));
+        firstRun.supervisor.updateConfiguration("first", Map.of("value", 2));
+        firstRun.supervisor.stop("second");
+        List<AdapterDesiredState> savedBeforeShutdown = store.states;
+
+        firstRun.supervisor.shutdown();
+
+        assertEquals(savedBeforeShutdown, store.states, "应用关闭不能删除用户期望配置");
+        assertTrue(firstRun.registry.list().isEmpty());
+
+        FakeProvider secondProvider = new FakeProvider();
+        Fixture secondRun = new Fixture(secondProvider, Duration.ofMillis(100), store);
+        Optional<List<AdapterStatus>> restored = secondRun.supervisor.restoreDesired();
+        assertTrue(restored.isPresent());
+        assertEquals(2, restored.get().size());
+        AdapterStatus first = secondRun.supervisor.statusOf("first");
+        AdapterStatus second = secondRun.supervisor.statusOf("second");
+        assertEquals(ModuleState.ACTIVE, first.state());
+        assertTrue(first.enabled());
+        assertEquals(2, first.revision());
+        assertEquals(ModuleState.STOPPED, second.state());
+        assertFalse(second.enabled());
+        assertEquals(Map.of("value", 2), secondProvider.configurations.get(0));
+        verify(secondProvider.created.get(0)).connect();
+        verify(secondProvider.created.get(1), never()).connect();
+        verify(secondProvider.created.get(1)).disconnect();
+        assertEquals(BotStatus.ONLINE, secondRun.registry.get(BotKey.of("fake", "10001")).getStatus());
+        assertEquals(BotStatus.OFFLINE, secondRun.registry.get(BotKey.of("fake", "10002")).getStatus());
+
+        secondRun.supervisor.delete("first");
+        secondRun.supervisor.delete("second");
+        assertTrue(store.states.isEmpty());
+        secondRun.supervisor.shutdown();
+
+        Fixture thirdRun = new Fixture(new FakeProvider(), Duration.ofMillis(100), store);
+        assertEquals(Optional.of(List.of()), thirdRun.supervisor.restoreDesired(),
+                "已明确删除全部实例后，空列表仍是一个有效的初始化结果");
+        thirdRun.supervisor.shutdown();
+    }
+
     private static AdapterInstanceSpec spec(String id, String botId, Map<String, Object> config) {
         return new AdapterInstanceSpec(id, "fake", BotKey.of("fake", botId), config);
     }
@@ -260,8 +306,12 @@ class AdapterSupervisorTest {
         }
 
         private Fixture(FakeProvider provider, Duration drainTimeout) {
+            this(provider, drainTimeout, null);
+        }
+
+        private Fixture(FakeProvider provider, Duration drainTimeout, AdapterDesiredStateStore store) {
             supervisor = new AdapterSupervisor(host, registry, List.of(provider), callback,
-                    Duration.ofMillis(500), drainTimeout);
+                    Duration.ofMillis(500), drainTimeout, store);
         }
 
     }
@@ -291,6 +341,23 @@ class AdapterSupervisorTest {
             when(bot.connect()).thenReturn(CompletableFuture.completedFuture(null));
             when(bot.disconnect()).thenReturn(CompletableFuture.completedFuture(null));
             return bot;
+        }
+    }
+
+    private static final class InMemoryStateStore implements AdapterDesiredStateStore {
+
+        private boolean initialized;
+        private List<AdapterDesiredState> states = List.of();
+
+        @Override
+        public Optional<List<AdapterDesiredState>> load() {
+            return initialized ? Optional.of(states) : Optional.empty();
+        }
+
+        @Override
+        public void save(List<AdapterDesiredState> states) {
+            this.states = List.copyOf(states);
+            this.initialized = true;
         }
     }
 }

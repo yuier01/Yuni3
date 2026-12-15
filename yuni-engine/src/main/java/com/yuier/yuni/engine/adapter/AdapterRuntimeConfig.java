@@ -1,13 +1,16 @@
 package com.yuier.yuni.engine.adapter;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.engine.event.EventBridge;
 import com.yuier.yuni.runtime.module.ModuleHost;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.nio.file.Path;
 import java.time.Duration;
 
 /**
@@ -16,12 +19,20 @@ import java.time.Duration;
 @Configuration
 public class AdapterRuntimeConfig {
 
+    @Bean
+    public AdapterDesiredStateStore adapterDesiredStateStore(
+            ObjectMapper objectMapper,
+            @Value("${yuni.adapter.state-file:data/adapter-instances.json}") String stateFile) {
+        return new JsonFileAdapterStateStore(Path.of(stateFile), objectMapper);
+    }
+
     @Bean(destroyMethod = "shutdown")
     public AdapterSupervisor adapterSupervisor(ModuleHost moduleHost,
                                                BotRegistry botRegistry,
                                                ObjectProvider<AdapterProvider> providers,
-                                               EventBridge eventBridge) {
+                                               EventBridge eventBridge,
+                                               AdapterDesiredStateStore stateStore) {
         return new AdapterSupervisor(moduleHost, botRegistry, providers.orderedStream().toList(), eventBridge,
-                Duration.ofSeconds(15), Duration.ofSeconds(2));
+                Duration.ofSeconds(15), Duration.ofSeconds(2), stateStore);
     }
 }

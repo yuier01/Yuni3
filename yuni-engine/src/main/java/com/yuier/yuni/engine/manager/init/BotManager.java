@@ -31,6 +31,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * @Title: BotManager
@@ -143,6 +144,27 @@ public class BotManager {
      * WS 模式下首个实例也走适配器编排器，之后的管理操作可以看到并修改同一个实例。
      */
     private void startManagedOneBotWs(OneBotProperties properties) {
+        Optional<List<AdapterStatus>> restored;
+        try {
+            restored = adapterSupervisor.restoreDesired();
+        } catch (AdapterOperationException e) {
+            throw new IllegalStateException("恢复适配器期望状态失败: " + e.getMessage(), e);
+        }
+        if (restored.isPresent()) {
+            List<AdapterStatus> statuses = restored.get();
+            if (statuses.isEmpty()) {
+                log.warn("持久化的适配器期望状态为空，不自动创建默认 Bot");
+                return;
+            }
+            AdapterStatus preferred = statuses.stream()
+                    .filter(status -> "onebot".equals(status.protocolType()) && botId.equals(status.botKey().botId()))
+                    .findFirst()
+                    .orElse(statuses.get(0));
+            exposeDefaultBot(preferred.botKey());
+            log.info("已从持久化配置恢复 {} 个适配器实例，默认句柄 {}", statuses.size(), preferred.botKey());
+            return;
+        }
+
         AdapterInstanceSpec spec = new AdapterInstanceSpec(
                 "onebot-default", "onebot", BotKey.of("onebot", botId),
                 OneBotWsAdapterProvider.configurationFrom(properties));
@@ -152,8 +174,11 @@ public class BotManager {
         } catch (AdapterOperationException e) {
             log.error("Bot [{}] 启动失败: {}", spec.botKey().botId(), e.getMessage(), e);
         }
-        bot = botRegistry.find(spec.botKey()).orElseThrow(() ->
-                new IllegalStateException("适配器实例创建失败且没有产生机器人句柄: " + spec.instanceId()));
+        exposeDefaultBot(spec.botKey());
+    }
+
+    private void exposeDefaultBot(BotKey key) {
+        bot = botRegistry.get(key);
         DefaultSingletonBeanRegistry registry =
                 (DefaultSingletonBeanRegistry) applicationContext.getBeanFactory();
         registry.registerSingleton("yuniBot", bot);
