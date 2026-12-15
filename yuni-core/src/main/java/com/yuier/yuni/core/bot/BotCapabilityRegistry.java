@@ -16,4 +16,11 @@ public interface BotCapabilityRegistry {
         return keys(capabilityType).stream().findFirst()
                 .flatMap(key -> find(key, capabilityType));
     }
+
+    <T> Optional<BotCapabilityLease<T>> lease(BotKey botKey, Class<T> capabilityType);
+
+    default <T> Optional<BotCapabilityLease<T>> firstLease(Class<T> capabilityType) {
+        return keys(capabilityType).stream().findFirst()
+                .flatMap(key -> lease(key, capabilityType));
+    }
 }

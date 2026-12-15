@@ -2,6 +2,7 @@ package com.yuier.yuni.engine.bot;
 
 import com.yuier.yuni.core.bot.BotAvailabilityListener;
 import com.yuier.yuni.core.bot.BotCapabilityRegistry;
+import com.yuier.yuni.core.bot.BotCapabilityLease;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.bot.MessageSendCapability;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 随适配器代际上下线发布/撤销细粒度能力。同一 BotKey 的新代际覆盖旧代际，
@@ -21,17 +23,40 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
     private static final List<Class<?>> CAPABILITIES = List.of(
             MessageSendCapability.class, GroupQueryCapability.class, YuniBot.class);
 
-    private record Entry(Object instance, Object capability) {
+    private final class Lease implements BotCapabilityLease<Object> {
+        private final Key key;
+        private final Object instance;
+        private final Object capability;
+        private final AtomicBoolean valid = new AtomicBoolean(true);
+
+        private Lease(Key key, Object instance, Object capability) {
+            this.key = key;
+            this.instance = instance;
+            this.capability = capability;
+        }
+
+        @Override public BotKey botKey() { return key.botKey(); }
+        @Override public Class<Object> capabilityType() { return (Class<Object>) key.type(); }
+        @Override public Object capability() { return valid.get() ? capability : null; }
+        @Override public boolean isValid() { return valid.get(); }
+        @Override public void close() {
+            valid.set(false);
+            entries.remove(key, this);
+        }
     }
 
-    private final Map<Key, Entry> entries = new ConcurrentHashMap<>();
+    private final Map<Key, Lease> entries = new ConcurrentHashMap<>();
 
     @Override
     public void botAvailable(YuniBot bot) {
         BotKey key = BotKey.of(bot.getPlatform(), bot.getBotId());
         for (Class<?> type : CAPABILITIES) {
             if (type.isInstance(bot)) {
-                entries.put(new Key(key, type), new Entry(bot, bot));
+                Key capabilityKey = new Key(key, type);
+                Lease previous = entries.put(capabilityKey, new Lease(capabilityKey, bot, bot));
+                if (previous != null) {
+                    previous.valid.set(false);
+                }
             }
         }
     }
@@ -39,14 +64,29 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
     @Override
     public void botUnavailable(YuniBot bot) {
         BotKey key = BotKey.of(bot.getPlatform(), bot.getBotId());
-        entries.entrySet().removeIf(entry -> entry.getKey().botKey().equals(key)
-                && entry.getValue().instance() == bot);
+        entries.forEach((entryKey, lease) -> {
+            if (entryKey.botKey().equals(key) && lease.instance == bot) {
+                lease.valid.set(false);
+                entries.remove(entryKey, lease);
+            }
+        });
     }
 
     @Override
     public <T> Optional<T> find(BotKey botKey, Class<T> capabilityType) {
-        Entry entry = entries.get(new Key(botKey, capabilityType));
-        return entry == null ? Optional.empty() : Optional.of(capabilityType.cast(entry.capability()));
+        BotCapabilityLease<T> lease = leaseInternal(new Key(botKey, capabilityType), capabilityType);
+        return lease == null ? Optional.empty() : Optional.of(lease.capability());
+    }
+
+    @Override
+    public <T> Optional<BotCapabilityLease<T>> lease(BotKey botKey, Class<T> capabilityType) {
+        return Optional.ofNullable(leaseInternal(new Key(botKey, capabilityType), capabilityType));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> BotCapabilityLease<T> leaseInternal(Key key, Class<T> capabilityType) {
+        Lease lease = entries.get(key);
+        return lease == null || !lease.isValid() ? null : (BotCapabilityLease<T>) lease;
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.yuier.yuni.engine.bot;
 
 import com.yuier.yuni.core.bot.BotKey;
+import com.yuier.yuni.core.bot.BotCapabilityLease;
 import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.bot.MessageSendCapability;
 import com.yuier.yuni.core.bot.YuniBot;
@@ -34,11 +35,19 @@ class DefaultBotCapabilityRegistryTest {
         registry.botAvailable(oldBot);
         assertTrue(registry.find(key, MessageSendCapability.class).orElseThrow() == oldBot);
         assertEquals(List.of(key), registry.keys(MessageSendCapability.class));
+        BotCapabilityLease<MessageSendCapability> oldLease =
+                registry.lease(key, MessageSendCapability.class).orElseThrow();
+        assertTrue(oldLease.isValid());
         registry.botAvailable(newBot);
+        assertFalse(oldLease.isValid(), "新代际替换后旧租约必须失效");
+        assertTrue(oldLease.capability() == null);
         registry.botUnavailable(oldBot);
         assertTrue(registry.find(key, MessageSendCapability.class).orElseThrow() == newBot);
         assertTrue(registry.find(key, GroupQueryCapability.class).orElseThrow() == newBot);
+        BotCapabilityLease<MessageSendCapability> currentLease =
+                registry.lease(key, MessageSendCapability.class).orElseThrow();
         registry.botUnavailable(newBot);
+        assertFalse(currentLease.isValid());
         assertTrue(registry.find(key, MessageSendCapability.class).isEmpty());
         assertFalse(registry.find(key, GroupQueryCapability.class).isPresent());
     }
