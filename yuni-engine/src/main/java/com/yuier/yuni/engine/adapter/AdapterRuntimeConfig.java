@@ -2,6 +2,7 @@ package com.yuier.yuni.engine.adapter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.BotAvailabilityListener;
 import com.yuier.yuni.core.bot.AdapterHostServices;
 import com.yuier.yuni.core.bot.AdapterHttpGateway;
 import com.yuier.yuni.core.bot.BotRegistry;
@@ -77,8 +78,10 @@ public class AdapterRuntimeConfig {
                                                BotRegistry botRegistry,
                                                AdapterArtifactRegistry artifactRegistry,
                                                BotEventIngress eventIngress,
-                                               AdapterDesiredStateStore stateStore) {
+                                               AdapterDesiredStateStore stateStore,
+                                               ObjectProvider<BotAvailabilityListener> availabilityListeners) {
         return new AdapterSupervisor(moduleHost, botRegistry, artifactRegistry, eventIngress,
-                Duration.ofSeconds(15), Duration.ofSeconds(2), stateStore);
+                Duration.ofSeconds(15), Duration.ofSeconds(2), stateStore,
+                availabilityListeners.orderedStream().toList());
     }
 }

@@ -3,6 +3,7 @@ package com.yuier.yuni.plugin.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.bot.BotAvailabilityListener;
 import com.yuier.yuni.core.model.bot.Bot;
 import com.yuier.yuni.core.model.bot.BotApp;
 import com.yuier.yuni.core.task.DynamicTaskManager;
@@ -60,7 +61,7 @@ import java.util.Optional;
  */
 @Slf4j
 @Component
-public final class PluginSystem {
+public final class PluginSystem implements BotAvailabilityListener {
 
     // ==================== 基础设施（构造注入） ====================
 
@@ -143,6 +144,9 @@ public final class PluginSystem {
 
     /** 插件运行时；{@link #initialize} 之前为 {@code null}。 */
     private volatile PluginRuntime runtime;
+    private final java.util.Set<YuniBot> availableBots =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private volatile YuniBot publishedBot;
 
     /** 加载单元加载器；{@link #initialize} 之前为 {@code null}。 */
     private volatile PluginArtifactLoader artifactLoader;
@@ -226,6 +230,8 @@ public final class PluginSystem {
 
         YuniBot bot = botProvider.getIfAvailable();
         if (bot != null) {
+            availableBots.add(bot);
+            publishedBot = bot;
             newRuntime.registerService(YuniBot.class, bot);
         }
         Bot botConfig = botConfigProvider.getIfAvailable();
@@ -273,6 +279,37 @@ public final class PluginSystem {
             throw new IllegalStateException("插件系统尚未完成初始化，请等待启动流程结束");
         }
         return current;
+    }
+
+    @Override
+    public synchronized void botAvailable(YuniBot bot) {
+        if (bot == null) {
+            return;
+        }
+        availableBots.add(bot);
+        PluginRuntime current = runtime;
+        if (current == null || publishedBot != null) {
+            return;
+        }
+        publishedBot = bot;
+        current.publishService(YuniBot.class, bot);
+    }
+
+    @Override
+    public synchronized void botUnavailable(YuniBot bot) {
+        if (bot == null) {
+            return;
+        }
+        availableBots.remove(bot);
+        PluginRuntime current = runtime;
+        if (current == null || publishedBot != bot) {
+            return;
+        }
+        current.withdrawService(YuniBot.class, bot);
+        publishedBot = availableBots.isEmpty() ? null : availableBots.iterator().next();
+        if (publishedBot != null) {
+            current.publishService(YuniBot.class, publishedBot);
+        }
     }
 
     /**

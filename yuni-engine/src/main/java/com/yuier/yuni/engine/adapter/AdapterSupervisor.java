@@ -3,6 +3,7 @@ package com.yuier.yuni.engine.adapter;
 import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotRegistry;
+import com.yuier.yuni.core.bot.BotAvailabilityListener;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.engine.bot.ManagedBotModule;
 import com.yuier.yuni.engine.bot.TrackedYuniBot;
@@ -49,6 +50,7 @@ public final class AdapterSupervisor {
     private final AdapterDesiredStateStore stateStore;
     private final BotEventIngress eventIngress;
     private final Map<String, ManagedInstance> instances = new LinkedHashMap<>();
+    private final List<BotAvailabilityListener> availabilityListeners;
 
     public AdapterSupervisor(ModuleHost moduleHost,
                              BotRegistry botRegistry,
@@ -66,7 +68,7 @@ public final class AdapterSupervisor {
                              Duration startTimeout,
                              Duration drainTimeout,
                              AdapterDesiredStateStore stateStore) {
-        this(moduleHost, botRegistry, providers, null, eventCallback, startTimeout, drainTimeout, stateStore);
+        this(moduleHost, botRegistry, providers, null, eventCallback, startTimeout, drainTimeout, stateStore, List.of());
     }
 
     public AdapterSupervisor(ModuleHost moduleHost,
@@ -77,7 +79,19 @@ public final class AdapterSupervisor {
                              Duration drainTimeout,
                              AdapterDesiredStateStore stateStore) {
         this(moduleHost, botRegistry, List.of(), artifactRegistry, eventCallback, startTimeout, drainTimeout,
-                stateStore);
+                stateStore, List.of());
+    }
+
+    public AdapterSupervisor(ModuleHost moduleHost,
+                             BotRegistry botRegistry,
+                             AdapterArtifactRegistry artifactRegistry,
+                             Object eventCallback,
+                             Duration startTimeout,
+                             Duration drainTimeout,
+                             AdapterDesiredStateStore stateStore,
+                             List<BotAvailabilityListener> availabilityListeners) {
+        this(moduleHost, botRegistry, List.of(), artifactRegistry, eventCallback, startTimeout, drainTimeout,
+                stateStore, availabilityListeners);
     }
 
     private AdapterSupervisor(ModuleHost moduleHost,
@@ -87,7 +101,8 @@ public final class AdapterSupervisor {
                               Object eventCallback,
                               Duration startTimeout,
                               Duration drainTimeout,
-                              AdapterDesiredStateStore stateStore) {
+                              AdapterDesiredStateStore stateStore,
+                              List<BotAvailabilityListener> availabilityListeners) {
         this.moduleHost = Objects.requireNonNull(moduleHost, "moduleHost");
         this.botRegistry = Objects.requireNonNull(botRegistry, "botRegistry");
         this.artifactRegistry = artifactRegistry;
@@ -107,6 +122,7 @@ public final class AdapterSupervisor {
         }
         this.providers = Map.copyOf(byProtocol);
         this.stateStore = stateStore;
+        this.availabilityListeners = List.copyOf(availabilityListeners == null ? List.of() : availabilityListeners);
         this.eventIngress = eventCallback instanceof BotEventIngress ingress ? ingress : null;
     }
 
@@ -154,6 +170,7 @@ public final class AdapterSupervisor {
             managed.gate.activate(candidate.eventRoute);
             registration.bind(bot);
             managed.bot = bot;
+            notifyAvailable(bot);
             managed.lastError = null;
         } catch (RuntimeException error) {
             managed.lastError = error.getMessage();
@@ -193,6 +210,7 @@ public final class AdapterSupervisor {
             managed.gate.activate(candidate.eventRoute);
             managed.registration.bind(bot);
             managed.bot = bot;
+            notifyAvailable(bot);
             managed.lastError = null;
         } catch (RuntimeException error) {
             managed.lastError = error.getMessage();
@@ -274,6 +292,7 @@ public final class AdapterSupervisor {
         managed.gate.activate(candidate.eventRoute);
         managed.registration.bind(candidateBot);
         managed.bot = candidateBot;
+        notifyAvailable(candidateBot);
         managed.generation = candidate.generation;
         managed.eventRoute = candidate.eventRoute;
         managed.spec = newSpec;
@@ -316,6 +335,7 @@ public final class AdapterSupervisor {
         if (managed.bot != null) {
             managed.gate.deactivate(managed.eventRoute);
             managed.registration.unbind(managed.bot);
+            notifyUnavailable(managed.bot);
         }
         RuntimeException stopFailure = null;
         try {
@@ -349,6 +369,7 @@ public final class AdapterSupervisor {
         managed.retireChannel();
         if (managed.bot != null) {
             managed.registration.unbind(managed.bot);
+            notifyUnavailable(managed.bot);
         }
         RuntimeException failure = null;
         try {
@@ -443,6 +464,7 @@ public final class AdapterSupervisor {
                 managed.gate.activate(candidate.eventRoute);
                 registration.bind(bot);
                 managed.bot = bot;
+                notifyAvailable(bot);
             } catch (RuntimeException error) {
                 managed.lastError = error.getMessage();
                 log.error("恢复启用实例 {} 启动失败，保留为 FAILED 供重试", spec.instanceId(), error);
@@ -529,6 +551,7 @@ public final class AdapterSupervisor {
                 managed.retireChannel();
                 if (managed.bot != null) {
                     managed.registration.unbind(managed.bot);
+                    notifyUnavailable(managed.bot);
                 }
                 managed.generation.stop(drainTimeout);
             } catch (RuntimeException error) {
@@ -640,6 +663,26 @@ public final class AdapterSupervisor {
             throw new IllegalArgumentException(name + " must be positive");
         }
         return duration;
+    }
+
+    private void notifyAvailable(YuniBot bot) {
+        for (BotAvailabilityListener listener : availabilityListeners) {
+            try {
+                listener.botAvailable(bot);
+            } catch (RuntimeException error) {
+                log.warn("适配器能力上线通知失败: {}", bot.getClass().getName(), error);
+            }
+        }
+    }
+
+    private void notifyUnavailable(YuniBot bot) {
+        for (BotAvailabilityListener listener : availabilityListeners) {
+            try {
+                listener.botUnavailable(bot);
+            } catch (RuntimeException error) {
+                log.warn("适配器能力下线通知失败: {}", bot.getClass().getName(), error);
+            }
+        }
     }
 
     private static final class ManagedInstance {
