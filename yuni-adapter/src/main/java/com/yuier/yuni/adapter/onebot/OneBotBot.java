@@ -53,7 +53,7 @@ public class OneBotBot implements YuniBot {
         this.transport = transport;
         this.jsonCodec = jsonCodec;
         this.botId = botId;
-        this.eventTranslator = new EventTranslator(this);
+        this.eventTranslator = new EventTranslator();
     }
 
     // ==================== 身份信息 ====================

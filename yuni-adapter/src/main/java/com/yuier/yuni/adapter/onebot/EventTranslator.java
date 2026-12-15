@@ -12,7 +12,6 @@ import com.yuier.yuni.core.event.meta.YuniMetaEvent;
 import com.yuier.yuni.core.event.notice.PokeEvent;
 import com.yuier.yuni.core.event.notice.YuniNoticeEvent;
 import com.yuier.yuni.core.event.request.YuniRequestEvent;
-import com.yuier.yuni.core.bot.YuniBot;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -27,12 +26,6 @@ import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 public class EventTranslator {
-
-    private final YuniBot bot;
-
-    public EventTranslator(YuniBot bot) {
-        this.bot = bot;
-    }
 
     /**
      * 将 OneBot 事件翻译为 YuniEvent
