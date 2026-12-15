@@ -2,6 +2,7 @@ package com.yuier.yuni.engine.manager.init;
 
 import com.yuier.yuni.adapter.config.OneBotProperties;
 import com.yuier.yuni.adapter.onebot.managed.OneBotWsAdapterProvider;
+import com.yuier.yuni.adapter.onebot.managed.OneBotHttpAdapterProvider;
 import com.yuier.yuni.core.bot.BotHandle;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotRegistry;
@@ -96,11 +97,11 @@ public class BotManager {
         }
         OneBotProperties oneBotProperties = oneBotPropertiesProvider != null
                 ? oneBotPropertiesProvider.getIfAvailable() : null;
-        if (oneBotProperties != null
-                && "ws".equalsIgnoreCase(oneBotProperties.getMode())
-                && adapterSupervisor != null
-                && adapterSupervisor.supports("onebot")) {
-            startManagedOneBotWs(oneBotProperties);
+        String managedProtocol = oneBotProperties == null ? null
+                : "ws".equalsIgnoreCase(oneBotProperties.getMode()) ? "onebot"
+                : "http".equalsIgnoreCase(oneBotProperties.getMode()) ? "onebot-http" : null;
+        if (managedProtocol != null && adapterSupervisor != null && adapterSupervisor.supports(managedProtocol)) {
+            startManagedOneBot(oneBotProperties, managedProtocol);
             return;
         }
 
@@ -143,7 +144,7 @@ public class BotManager {
     /**
      * WS 模式下首个实例也走适配器编排器，之后的管理操作可以看到并修改同一个实例。
      */
-    private void startManagedOneBotWs(OneBotProperties properties) {
+    private void startManagedOneBot(OneBotProperties properties, String protocolType) {
         Optional<List<AdapterStatus>> restored;
         try {
             restored = adapterSupervisor.restoreDesired();
@@ -166,8 +167,10 @@ public class BotManager {
         }
 
         AdapterInstanceSpec spec = new AdapterInstanceSpec(
-                "onebot-default", "onebot", BotKey.of("onebot", botId),
-                OneBotWsAdapterProvider.configurationFrom(properties));
+                "onebot-default", protocolType, BotKey.of("onebot", botId),
+                "onebot-http".equals(protocolType)
+                        ? OneBotHttpAdapterProvider.configurationFrom(properties)
+                        : OneBotWsAdapterProvider.configurationFrom(properties));
         try {
             AdapterStatus status = adapterSupervisor.add(spec);
             log.info("Bot [{}] 已由适配器编排器启动，代际 {}", spec.botKey().botId(), status.generationId());

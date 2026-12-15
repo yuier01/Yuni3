@@ -12,6 +12,7 @@ import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
 
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -72,5 +73,15 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
         properties.getHttp().setUrl(config.url());
         OneBotHttpTransport transport = new OneBotHttpTransport(properties, botKey, endpoints);
         return new OneBotBot(properties, protocolHandler, transport, jsonCodec, botKey.botId());
+    }
+
+    public static Map<String, Object> configurationFrom(OneBotProperties source) {
+        Objects.requireNonNull(source, "source");
+        Map<String, Object> configuration = new LinkedHashMap<>();
+        configuration.put("url", source.getHttpUrl());
+        if (source.getToken() != null && !source.getToken().isBlank()) {
+            configuration.put("token", source.getToken());
+        }
+        return configuration;
     }
 }

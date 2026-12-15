@@ -45,12 +45,6 @@ public class OneBotAdapterAutoConfiguration {
         return new OneBotProtocolHandler(objectMapper, jsonCodec);
     }
 
-    @Bean
-    @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "http", matchIfMissing = true)
-    public OneBotHttpTransport oneBotHttpTransport(OneBotProperties properties) {
-        return new OneBotHttpTransport(properties);
-    }
-
     @Bean(destroyMethod = "close")
     public WsClientFactory oneBotWsClientFactory() {
         return new WsClientFactory();
