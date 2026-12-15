@@ -29,9 +29,9 @@ class OneBotWsAdapterProviderTest {
             Map<String, Object> config = Map.of(
                     "url", "ws://127.0.0.1:1",
                     "token", "test-token",
-                    "heartbeatInterval", 5000,
+                    "heartbeat_interval", 5000,
                     "timeout", 1200,
-                    "reconnectWaitSeconds", 3);
+                    "reconnect_wait_seconds", 3);
 
             YuniBot first = provider.createBot(BotKey.of("onebot", "10001"), config);
             YuniBot second = provider.createBot(BotKey.of("onebot", "10002"), config);

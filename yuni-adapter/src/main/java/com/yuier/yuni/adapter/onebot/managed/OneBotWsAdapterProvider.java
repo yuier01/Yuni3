@@ -71,9 +71,9 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
         if (source.getToken() != null && !source.getToken().isBlank()) {
             configuration.put("token", source.getToken());
         }
-        configuration.put("heartbeatInterval", source.getWsHeartbeatInterval());
+        configuration.put("heartbeat_interval", source.getWsHeartbeatInterval());
         configuration.put("timeout", source.getWsTimeout());
-        configuration.put("reconnectWaitSeconds", source.getWsReconnectWaitSeconds());
+        configuration.put("reconnect_wait_seconds", source.getWsReconnectWaitSeconds());
         return configuration;
     }
 }

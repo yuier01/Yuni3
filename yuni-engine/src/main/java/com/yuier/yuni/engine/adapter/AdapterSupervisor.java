@@ -5,6 +5,7 @@ import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.engine.bot.ManagedBotModule;
+import com.yuier.yuni.engine.bot.TrackedYuniBot;
 import com.yuier.yuni.runtime.module.ModuleDescriptor;
 import com.yuier.yuni.runtime.module.ModuleGeneration;
 import com.yuier.yuni.runtime.module.ModuleHost;
@@ -276,14 +277,14 @@ public final class AdapterSupervisor {
         } catch (RuntimeException error) {
             throw wrap("创建适配器代际失败: " + spec.instanceId(), error);
         }
-        return new Candidate(bot, generation);
+        return new Candidate(new TrackedYuniBot(bot, generation.context().work()), generation);
     }
 
     private YuniBot activate(Candidate candidate) {
         try {
             candidate.generation.start();
             candidate.generation.activate();
-            return candidate.bot;
+            return candidate.trackedBot;
         } catch (RuntimeException error) {
             throw wrap("适配器候选启动失败: " + candidate.generation.id(), error);
         }
@@ -352,11 +353,11 @@ public final class AdapterSupervisor {
 
     private static final class Candidate {
 
-        private final YuniBot bot;
+        private final YuniBot trackedBot;
         private final ModuleGeneration generation;
 
-        private Candidate(YuniBot bot, ModuleGeneration generation) {
-            this.bot = bot;
+        private Candidate(YuniBot trackedBot, ModuleGeneration generation) {
+            this.trackedBot = trackedBot;
             this.generation = generation;
         }
     }

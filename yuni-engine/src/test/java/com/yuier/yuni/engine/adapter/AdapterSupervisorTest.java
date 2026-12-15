@@ -1,6 +1,7 @@
 package com.yuier.yuni.engine.adapter;
 
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.BotGroupInfo;
 import com.yuier.yuni.core.bot.BotHandle;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotRegistry;
@@ -18,9 +19,16 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -183,8 +191,57 @@ class AdapterSupervisorTest {
         verify(provider.created.get(0)).disconnect();
     }
 
+    @Test
+    void configurationSwitchWaitsForAnInflightCallThatAlreadySelectedTheOldGeneration() throws Exception {
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider, Duration.ofSeconds(2));
+        AdapterStatus before = fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
+        YuniBot oldBot = provider.created.get(0);
+        CountDownLatch callEntered = new CountDownLatch(1);
+        CountDownLatch releaseCall = new CountDownLatch(1);
+        when(oldBot.getGroupList()).thenAnswer(invocation -> {
+            callEntered.countDown();
+            assertTrue(releaseCall.await(3, TimeUnit.SECONDS));
+            return Optional.<List<BotGroupInfo>>empty();
+        });
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        try {
+            Future<Optional<List<BotGroupInfo>>> inflight =
+                    callers.submit(fixture.registry.get(before.botKey())::getGroupList);
+            assertTrue(callEntered.await(1, TimeUnit.SECONDS));
+
+            Future<AdapterStatus> updating = callers.submit(
+                    () -> fixture.supervisor.updateConfiguration("first", Map.of("value", 2)));
+            assertTrue(await(() -> generation(fixture, before.generationId()).state() == ModuleState.DRAINING));
+            Thread.sleep(30);
+            assertFalse(updating.isDone(), "切换必须等待旧代际已经承接的调用完成");
+            releaseCall.countDown();
+
+            assertTrue(inflight.get(1, TimeUnit.SECONDS).isEmpty());
+            AdapterStatus after = updating.get(1, TimeUnit.SECONDS);
+            assertEquals(ModuleState.ACTIVE, after.state());
+            assertEquals(before.revision() + 1, after.revision());
+            assertEquals(ModuleState.STOPPED, generation(fixture, before.generationId()).state());
+        } finally {
+            releaseCall.countDown();
+            callers.shutdownNow();
+            fixture.supervisor.shutdown();
+        }
+    }
+
     private static AdapterInstanceSpec spec(String id, String botId, Map<String, Object> config) {
         return new AdapterInstanceSpec(id, "fake", BotKey.of("fake", botId), config);
+    }
+
+    private static boolean await(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            if (condition.getAsBoolean()) {
+                return true;
+            }
+            Thread.sleep(5);
+        }
+        return condition.getAsBoolean();
     }
 
     private static com.yuier.yuni.runtime.module.ModuleGeneration generation(Fixture fixture, ModuleGenerationId id) {
@@ -199,8 +256,12 @@ class AdapterSupervisorTest {
         private final AdapterSupervisor supervisor;
 
         private Fixture(FakeProvider provider) {
+            this(provider, Duration.ofMillis(100));
+        }
+
+        private Fixture(FakeProvider provider, Duration drainTimeout) {
             supervisor = new AdapterSupervisor(host, registry, List.of(provider), callback,
-                    Duration.ofMillis(500), Duration.ofMillis(100));
+                    Duration.ofMillis(500), drainTimeout);
         }
 
     }

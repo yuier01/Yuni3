@@ -1,10 +1,14 @@
 package com.yuier.yuni.adapter.onebot.managed;
 
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
+
 import java.net.URI;
 
 /**
  * OneBot WS 接入实例的可配置项。缺省值沿用应用现有的 WS 配置。
  */
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record OneBotWsConfig(String url,
                              String token,
                              Integer heartbeatInterval,
