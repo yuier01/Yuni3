@@ -25,7 +25,7 @@ command -v curl >/dev/null 2>&1 || { echo "需要安装 curl"; exit 1; }
 command -v unzip >/dev/null 2>&1 || { echo "需要安装 unzip"; exit 1; }
 
 # ── 准备目录 ─────────────────────────────────────────────────────────
-mkdir -p "$DEPLOY_DIR/plugins" "$DEPLOY_DIR/data" "$DEPLOY_DIR/logs" "$DEPLOY_DIR/config"
+mkdir -p "$DEPLOY_DIR/plugins" "$DEPLOY_DIR/data" "$DEPLOY_DIR/logs" "$DEPLOY_DIR/config" "$DEPLOY_DIR/adapter"
 chmod -R 755 "$DEPLOY_DIR/plugins"
 
 # ── 生成待部署插件列表 ────────────────────────────────────────────────
@@ -133,6 +133,19 @@ rm -f "$PLUGIN_LIST"
 echo "[deploy] 插件下载完成"
 
 # ── 启动 / 更新容器 ──────────────────────────────────────────────────
+echo "[deploy] 同步独立 OneBot 适配器制品..."
+ADAPTER_IMAGE="${ADAPTER_IMAGE:-ghcr.io/yuier01/yuni3-adapter-onebot:latest}"
+if docker pull "$ADAPTER_IMAGE" >/dev/null 2>&1; then
+  adapter_cid="$(docker create "$ADAPTER_IMAGE")"
+  if docker cp "$adapter_cid:/onebot.jar" "$DEPLOY_DIR/adapter/onebot.jar.new"; then
+    mv "$DEPLOY_DIR/adapter/onebot.jar.new" "$DEPLOY_DIR/adapter/onebot.jar"
+    echo "[deploy] OneBot 适配器 jar 已同步；已有激活版本时请在管理面板显式激活新版本"
+  fi
+  docker rm "$adapter_cid" >/dev/null 2>&1 || true
+else
+  echo "[deploy] 未能拉取独立适配器镜像，保留当前 adapter/ 内容并继续部署宿主"
+fi
+
 echo "[deploy] 从 GitHub Container Registry 拉取镜像 $IMAGE ..."
 docker pull "$IMAGE"
 
@@ -152,6 +165,7 @@ docker run -d \
   -v "$DEPLOY_DIR/data:/app/data" \
   -v "$DEPLOY_DIR/logs:/app/logs" \
   -v "$DEPLOY_DIR/plugins:/app/plugins" \
+  -v "$DEPLOY_DIR/adapter:/app/adapter" \
   -v "/etc/localtime:/etc/localtime:ro" \
   -v "/etc/timezone:/etc/timezone:ro" \
   "$IMAGE"

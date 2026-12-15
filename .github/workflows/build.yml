@@ -14,6 +14,7 @@ on:
 env:
   IMAGE: yuier/yuni3
   BACKUP_IMAGE: ghcr.io/yuier01/yuni3
+  ADAPTER_IMAGE: ghcr.io/yuier01/yuni3-adapter-onebot
 
 concurrency:
   group: docker-build
@@ -37,6 +38,24 @@ jobs:
           load: true
           provenance: false
           tags: ${{ env.IMAGE }}:latest
+
+      # -- 独立构建 OneBot 适配器制品（不进入宿主编译类路径） --
+      - name: Setup Java for adapter artifact
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build OneBot adapter artifact
+        run: mvn -B -ntp -q -pl yuni-adapter -am -DskipTests package
+
+      - name: Upload OneBot adapter artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: onebot-adapter-${{ github.sha }}
+          path: yuni-adapter/target/yuni-adapter.jar
+          if-no-files-found: error
 
       # -- 推送到 Docker Hub --
       - name: Login to Docker Hub
@@ -66,3 +85,8 @@ jobs:
           docker push ${{ env.BACKUP_IMAGE }}:latest
           docker push ${{ env.BACKUP_IMAGE }}:${{ github.sha }}
 
+      - name: Build and push standalone adapter image
+        run: |
+          docker build -f Dockerfile.adapter -t ${{ env.ADAPTER_IMAGE }}:latest -t ${{ env.ADAPTER_IMAGE }}:${{ github.sha }} .
+          docker push ${{ env.ADAPTER_IMAGE }}:latest
+          docker push ${{ env.ADAPTER_IMAGE }}:${{ github.sha }}

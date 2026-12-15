@@ -20,10 +20,10 @@ COPY yuni-webapi/pom.xml yuni-webapi/
 COPY yuni-application/pom.xml yuni-application/
 COPY yuni-contact/pom.xml yuni-contact/
 
-RUN mvn dependency:go-offline -pl yuni-application -am -q
+RUN mvn dependency:go-offline -pl yuni-application,yuni-adapter -am -q
 
 COPY . .
-RUN mvn clean package -pl yuni-application -am -DskipTests -q
+RUN mvn clean package -pl yuni-application,yuni-adapter -am -DskipTests -q
 
 # ===== Stage 3: Runtime =====
 FROM eclipse-temurin:21-jre-alpine
@@ -37,10 +37,12 @@ ENV PLAYWRIGHT_NODEJS_PATH=/usr/bin/node \
     YUNI_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium-browser
 
 WORKDIR /app
-RUN mkdir -p /app/config /app/data /app/logs /app/plugins /app/log
+RUN mkdir -p /app/config /app/data /app/logs /app/plugins /app/log /app/adapter /app/bundled-adapters
 
 # ---- 复制构建产物 ----
 COPY --from=builder /build/yuni-application/target/yuni-app.jar /app/yuni-app.jar
+# OneBot 已不是宿主编译依赖；放在非扫描目录作为可安装制品随镜像提供。
+COPY --from=builder /build/yuni-adapter/target/yuni-adapter.jar /app/bundled-adapters/onebot.jar
 COPY --from=frontend-builder /frontend/dist/ /app/static/
 COPY sql/ /app/sql/
 
