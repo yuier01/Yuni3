@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.engine.event.EventBridge;
+import com.yuier.yuni.engine.event.BotEventIngress;
 import com.yuier.yuni.runtime.module.ModuleHost;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,13 +27,21 @@ public class AdapterRuntimeConfig {
         return new JsonFileAdapterStateStore(Path.of(stateFile), objectMapper);
     }
 
+    @Bean(destroyMethod = "close")
+    public BotEventIngress botEventIngress(
+            EventBridge eventBridge,
+            @Value("${yuni.ingress.queue-capacity:1024}") int queueCapacity,
+            @Value("${yuni.ingress.close-timeout-ms:5000}") long closeTimeoutMs) {
+        return new BotEventIngress(eventBridge, queueCapacity, Duration.ofMillis(closeTimeoutMs));
+    }
+
     @Bean(destroyMethod = "shutdown")
     public AdapterSupervisor adapterSupervisor(ModuleHost moduleHost,
                                                BotRegistry botRegistry,
                                                ObjectProvider<AdapterProvider> providers,
-                                               EventBridge eventBridge,
+                                               BotEventIngress eventIngress,
                                                AdapterDesiredStateStore stateStore) {
-        return new AdapterSupervisor(moduleHost, botRegistry, providers.orderedStream().toList(), eventBridge,
+        return new AdapterSupervisor(moduleHost, botRegistry, providers.orderedStream().toList(), eventIngress,
                 Duration.ofSeconds(15), Duration.ofSeconds(2), stateStore);
     }
 }

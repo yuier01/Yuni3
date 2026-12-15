@@ -14,5 +14,7 @@ public record AdapterStatus(String instanceId,
                             ModuleState state,
                             boolean enabled,
                             long revision,
+                            int pendingEvents,
+                            long rejectedEvents,
                             String lastError) {
 }

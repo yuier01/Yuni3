@@ -6,6 +6,7 @@ import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.engine.bot.ManagedBotModule;
 import com.yuier.yuni.engine.bot.TrackedYuniBot;
+import com.yuier.yuni.engine.event.BotEventIngress;
 import com.yuier.yuni.runtime.module.ModuleDescriptor;
 import com.yuier.yuni.runtime.module.ModuleGeneration;
 import com.yuier.yuni.runtime.module.ModuleHost;
@@ -44,7 +45,7 @@ public final class AdapterSupervisor {
     private final Duration startTimeout;
     private final Duration drainTimeout;
     private final AdapterDesiredStateStore stateStore;
-    private final AdapterEventGate eventGate;
+    private final BotEventIngress eventIngress;
     private final Map<String, ManagedInstance> instances = new LinkedHashMap<>();
 
     public AdapterSupervisor(ModuleHost moduleHost,
@@ -81,7 +82,7 @@ public final class AdapterSupervisor {
         }
         this.providers = Map.copyOf(byProtocol);
         this.stateStore = stateStore;
-        this.eventGate = new AdapterEventGate(eventCallback);
+        this.eventIngress = eventCallback instanceof BotEventIngress ingress ? ingress : null;
     }
 
     /**
@@ -97,14 +98,17 @@ public final class AdapterSupervisor {
             throw new AdapterOperationException("机器人标识已经被其他实例占用: " + spec.botKey());
         }
         BotRegistry.Registration registration = botRegistry.register(spec.botKey());
+        GateTarget target = openGateTarget(spec.instanceId());
         Candidate candidate;
         try {
-            candidate = prepare(provider, spec);
+            candidate = prepare(provider, spec, target.gate());
         } catch (RuntimeException error) {
+            target.retire();
             botRegistry.remove(registration);
             throw wrap("创建适配器实例失败: " + spec.instanceId(), error);
         }
-        ManagedInstance managed = new ManagedInstance(spec, registration, candidate.generation, candidate.eventRoute);
+        ManagedInstance managed = new ManagedInstance(spec, registration, candidate.generation,
+                candidate.eventRoute, target.gate(), target.channel());
         managed.enabled = true;
         instances.put(spec.instanceId(), managed);
         try {
@@ -112,6 +116,7 @@ public final class AdapterSupervisor {
         } catch (RuntimeException persistError) {
             instances.remove(spec.instanceId());
             botRegistry.remove(registration);
+            target.retire();
             try {
                 candidate.generation.stop(Duration.ZERO);
             } catch (RuntimeException cleanupError) {
@@ -121,7 +126,7 @@ public final class AdapterSupervisor {
         }
         try {
             YuniBot bot = activate(candidate);
-            eventGate.activate(candidate.eventRoute);
+            managed.gate.activate(candidate.eventRoute);
             registration.bind(bot);
             managed.bot = bot;
             managed.lastError = null;
@@ -154,13 +159,13 @@ public final class AdapterSupervisor {
             persistOrRollback(managed, false);
         }
         AdapterProvider provider = providerFor(managed.spec.protocolType());
-        Candidate candidate = prepare(provider, managed.spec);
+        Candidate candidate = prepare(provider, managed.spec, managed.gate);
         managed.generation = candidate.generation;
         managed.bot = null;
         try {
             YuniBot bot = activate(candidate);
             managed.eventRoute = candidate.eventRoute;
-            eventGate.activate(candidate.eventRoute);
+            managed.gate.activate(candidate.eventRoute);
             managed.registration.bind(bot);
             managed.bot = bot;
             managed.lastError = null;
@@ -221,7 +226,7 @@ public final class AdapterSupervisor {
         }
 
         AdapterProvider provider = providerFor(managed.spec.protocolType());
-        Candidate candidate = prepare(provider, newSpec);
+        Candidate candidate = prepare(provider, newSpec, managed.gate);
         YuniBot candidateBot;
         try {
             candidateBot = activate(candidate);
@@ -241,7 +246,7 @@ public final class AdapterSupervisor {
             }
             throw persistError;
         }
-        eventGate.activate(candidate.eventRoute);
+        managed.gate.activate(candidate.eventRoute);
         managed.registration.bind(candidateBot);
         managed.bot = candidateBot;
         managed.generation = candidate.generation;
@@ -269,7 +274,7 @@ public final class AdapterSupervisor {
         ModuleState state = managed.generation.state();
         if (state == ModuleState.STOPPED || state == ModuleState.FAILED) {
             managed.bot = null;
-            eventGate.deactivate(managed.eventRoute);
+            managed.gate.deactivate(managed.eventRoute);
             if (managed.enabled) {
                 managed.enabled = false;
                 persistOrRollback(managed, true);
@@ -284,7 +289,7 @@ public final class AdapterSupervisor {
             throw persistError;
         }
         if (managed.bot != null) {
-            eventGate.deactivate(managed.eventRoute);
+            managed.gate.deactivate(managed.eventRoute);
             managed.registration.unbind(managed.bot);
         }
         RuntimeException stopFailure = null;
@@ -315,8 +320,9 @@ public final class AdapterSupervisor {
             instances.put(instanceId, managed);
             throw persistError;
         }
+        managed.gate.deactivate(managed.eventRoute);
+        managed.retireChannel();
         if (managed.bot != null) {
-            eventGate.deactivate(managed.eventRoute);
             managed.registration.unbind(managed.bot);
         }
         RuntimeException failure = null;
@@ -382,16 +388,18 @@ public final class AdapterSupervisor {
             AdapterInstanceSpec spec = desired.spec();
             AdapterProvider provider = providerFor(spec.protocolType());
             BotRegistry.Registration registration = botRegistry.register(spec.botKey());
+            GateTarget target = openGateTarget(spec.instanceId());
             Candidate candidate;
             try {
-                candidate = prepare(provider, spec);
+                candidate = prepare(provider, spec, target.gate());
             } catch (RuntimeException error) {
+                target.retire();
                 botRegistry.remove(registration);
                 log.error("恢复适配器实例 {} 创建代际失败", spec.instanceId(), error);
                 continue;
             }
             ManagedInstance managed = new ManagedInstance(spec, registration, candidate.generation,
-                    candidate.eventRoute);
+                    candidate.eventRoute, target.gate(), target.channel());
             managed.enabled = desired.enabled();
             managed.revision = desired.revision();
             instances.put(spec.instanceId(), managed);
@@ -407,7 +415,7 @@ public final class AdapterSupervisor {
             }
             try {
                 YuniBot bot = activate(candidate);
-                eventGate.activate(candidate.eventRoute);
+                managed.gate.activate(candidate.eventRoute);
                 registration.bind(bot);
                 managed.bot = bot;
             } catch (RuntimeException error) {
@@ -478,8 +486,9 @@ public final class AdapterSupervisor {
         AdapterOperationException failure = null;
         for (ManagedInstance managed : instances.values()) {
             try {
+                managed.gate.deactivate(managed.eventRoute);
+                managed.retireChannel();
                 if (managed.bot != null) {
-                    eventGate.deactivate(managed.eventRoute);
                     managed.registration.unbind(managed.bot);
                 }
                 managed.generation.stop(drainTimeout);
@@ -499,7 +508,7 @@ public final class AdapterSupervisor {
         }
     }
 
-    private Candidate prepare(AdapterProvider provider, AdapterInstanceSpec spec) {
+    private Candidate prepare(AdapterProvider provider, AdapterInstanceSpec spec, AdapterEventGate gate) {
         YuniBot bot;
         try {
             bot = provider.createBot(spec.botKey(), spec.configuration());
@@ -510,7 +519,7 @@ public final class AdapterSupervisor {
             throw new AdapterOperationException("适配器提供者返回了 null: " + spec.instanceId());
         }
         ModuleGeneration generation;
-        AdapterEventGate.Route eventRoute = eventGate.newRoute();
+        AdapterEventGate.Route eventRoute = gate.newRoute();
         try {
             ManagedBotModule module = new ManagedBotModule(bot, eventRoute.callback(), startTimeout);
             generation = moduleHost.create(
@@ -519,6 +528,14 @@ public final class AdapterSupervisor {
             throw wrap("创建适配器代际失败: " + spec.instanceId(), error);
         }
         return new Candidate(new TrackedYuniBot(bot, generation.context().work()), generation, eventRoute);
+    }
+
+    private GateTarget openGateTarget(String instanceId) {
+        if (eventIngress == null) {
+            return new GateTarget(new AdapterEventGate(eventCallback), null);
+        }
+        BotEventIngress.Channel channel = eventIngress.openChannel(instanceId);
+        return new GateTarget(new AdapterEventGate(channel), channel);
     }
 
     private YuniBot activate(Candidate candidate) {
@@ -555,8 +572,16 @@ public final class AdapterSupervisor {
         if (error == null) {
             error = managed.generation.failure().map(Throwable::getMessage).orElse(null);
         }
+        int pendingEvents = 0;
+        long rejectedEvents = 0;
+        if (managed.channel != null) {
+            BotEventIngress.ChannelStats stats = managed.channel.stats();
+            pendingEvents = stats.pending();
+            rejectedEvents = stats.rejected();
+        }
         return new AdapterStatus(managed.spec.instanceId(), managed.spec.protocolType(), managed.spec.botKey(),
-                managed.generation.id(), managed.generation.state(), managed.enabled, managed.revision, error);
+                managed.generation.id(), managed.generation.state(), managed.enabled, managed.revision,
+                pendingEvents, rejectedEvents, error);
     }
 
     private static AdapterOperationException wrap(String message, RuntimeException error) {
@@ -580,6 +605,8 @@ public final class AdapterSupervisor {
         private final BotRegistry.Registration registration;
         private ModuleGeneration generation;
         private AdapterEventGate.Route eventRoute;
+        private final AdapterEventGate gate;
+        private final BotEventIngress.Channel channel;
         private YuniBot bot;
         private boolean enabled;
         private long revision = 1;
@@ -588,11 +615,30 @@ public final class AdapterSupervisor {
         private ManagedInstance(AdapterInstanceSpec spec,
                                 BotRegistry.Registration registration,
                                 ModuleGeneration generation,
-                                AdapterEventGate.Route eventRoute) {
+                                AdapterEventGate.Route eventRoute,
+                                AdapterEventGate gate,
+                                BotEventIngress.Channel channel) {
             this.spec = spec;
             this.registration = registration;
             this.generation = generation;
             this.eventRoute = eventRoute;
+            this.gate = gate;
+            this.channel = channel;
+        }
+
+        private void retireChannel() {
+            if (channel != null) {
+                channel.retire();
+            }
+        }
+    }
+
+    private record GateTarget(AdapterEventGate gate, BotEventIngress.Channel channel) {
+
+        private void retire() {
+            if (channel != null) {
+                channel.retire();
+            }
         }
     }
 
