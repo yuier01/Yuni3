@@ -3,6 +3,8 @@ package com.yuier.yuni.webapi.service.dashboard;
 import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.BotCapabilityRegistry;
+import com.yuier.yuni.core.bot.BotStatusCapability;
+import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.model.bot.Bot;
 import com.yuier.yuni.core.util.SpringContextUtil;
 import com.yuier.yuni.event.service.ReceiveMessageService;
@@ -31,12 +33,12 @@ public class DashboardService {
      * @return Bot 状态信息
      */
     public BotStatusResp getBotStatus() {
-        var lease = botCapabilities.firstLease(YuniBot.class).orElse(null);
+        var lease = botCapabilities.firstLease(BotStatusCapability.class).orElse(null);
         if (lease == null) {
             return new BotStatusResp("", "", false, "未接入适配器", "");
         }
         try {
-            YuniBot yuniBot = lease.capability();
+            BotStatusCapability yuniBot = lease.capability();
             Bot bot = SpringContextUtil.getBean(Bot.class);
             BotStatus status = yuniBot.getStatus();
             return new BotStatusResp(
@@ -104,7 +106,7 @@ public class DashboardService {
      * @return 群组数量
      */
     private int getGroupCount() {
-        var lease = botCapabilities.firstLease(YuniBot.class).orElse(null);
+        var lease = botCapabilities.firstLease(GroupQueryCapability.class).orElse(null);
         if (lease == null) {
             return 0;
         }

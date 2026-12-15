@@ -3,8 +3,10 @@ package com.yuier.yuni.contact.manage;
 import com.yuier.yuni.core.bot.BotGroupInfo;
 import com.yuier.yuni.core.bot.BotGroupMemberInfo;
 import com.yuier.yuni.core.bot.BotStatus;
-import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.BotCapabilityRegistry;
+import com.yuier.yuni.core.bot.BotStatusCapability;
+import com.yuier.yuni.core.bot.GroupQueryCapability;
+import com.yuier.yuni.core.bot.GroupMemberQueryCapability;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -27,11 +29,6 @@ public class YuniContactManager {
     YuniContactContainer yuniContactContainer;
     @Autowired
     BotCapabilityRegistry botCapabilities;
-
-    private YuniBot getYuniBot() {
-        return botCapabilities == null ? null
-                : botCapabilities.first(YuniBot.class).orElse(null);
-    }
 
     public void init() {
         initGroupIdSet();
@@ -59,8 +56,8 @@ public class YuniContactManager {
      */
     private void initGroupIdSet() {
         var lease = botCapabilities == null ? null
-                : botCapabilities.firstLease(YuniBot.class).orElse(null);
-        if (lease == null || !botOnline(lease.capability())) {
+                : botCapabilities.firstLease(GroupQueryCapability.class).orElse(null);
+        if (lease == null || !botOnline()) {
             if (lease != null) lease.close();
             log.warn("机器人当前没有在线连接，跳过群组缓存初始化");
             return;
@@ -81,8 +78,8 @@ public class YuniContactManager {
      */
     private void initMemberGroupMap() {
         var lease = botCapabilities == null ? null
-                : botCapabilities.firstLease(YuniBot.class).orElse(null);
-        if (lease == null || !botOnline(lease.capability())) {
+                : botCapabilities.firstLease(GroupMemberQueryCapability.class).orElse(null);
+        if (lease == null || !botOnline()) {
             if (lease != null) lease.close();
             return;
         }
@@ -100,11 +97,16 @@ public class YuniContactManager {
     }
 
     private boolean botOnline() {
-        return botOnline(getYuniBot());
-    }
-
-    private boolean botOnline(YuniBot bot) {
-        return bot != null && bot.getStatus() == BotStatus.ONLINE;
+        var lease = botCapabilities == null ? null
+                : botCapabilities.firstLease(BotStatusCapability.class).orElse(null);
+        if (lease == null) {
+            return false;
+        }
+        try {
+            return lease.capability().getStatus() == BotStatus.ONLINE;
+        } finally {
+            lease.close();
+        }
     }
 
     // 根据用户 ID 查找用户所在的群组

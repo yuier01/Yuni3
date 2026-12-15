@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.BotGroupInfo;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.BotCapabilityRegistry;
+import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.util.SpringContextUtil;
 import com.yuier.yuni.event.domain.entity.ReceiveMessageEntity;
 import com.yuier.yuni.event.service.ReceiveMessageService;
@@ -47,7 +48,7 @@ public class GroupService {
      * @return 群组信息列表
      */
     public List<BotGroupInfo> listGroups() {
-        var lease = botCapabilities.firstLease(YuniBot.class).orElse(null);
+        var lease = botCapabilities.firstLease(GroupQueryCapability.class).orElse(null);
         if (lease == null) {
             return List.of();
         }

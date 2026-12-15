@@ -7,6 +7,8 @@ import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.bot.MessageSendCapability;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.bot.BotStatusCapability;
+import com.yuier.yuni.core.bot.GroupMemberQueryCapability;
 
 import java.util.List;
 import java.util.Map;
@@ -21,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry, BotAvailabilityListener {
 
     private static final List<Class<?>> CAPABILITIES = List.of(
-            MessageSendCapability.class, GroupQueryCapability.class, YuniBot.class);
+            MessageSendCapability.class, GroupQueryCapability.class, BotStatusCapability.class,
+            GroupMemberQueryCapability.class, YuniBot.class);
 
     private final class Lease implements BotCapabilityLease<Object> {
         private final Key key;
