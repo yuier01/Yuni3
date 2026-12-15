@@ -28,6 +28,10 @@ import com.yuier.yuni.plugin.runtime.admin.PluginAdminRuntime;
 import com.yuier.yuni.plugin.runtime.dispatch.CommandDispatcher;
 import com.yuier.yuni.plugin.runtime.dispatch.EventPipeline;
 import com.yuier.yuni.plugin.runtime.load.PluginArtifactLoader;
+import com.yuier.yuni.runtime.module.ModuleDescriptor;
+import com.yuier.yuni.runtime.module.ModuleGeneration;
+import com.yuier.yuni.runtime.module.ModuleHost;
+import com.yuier.yuni.runtime.module.ModuleLifecycleException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -95,6 +99,10 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @RequiredArgsConstructor
 public final class PluginRuntime {
+
+    /** 已激活插件的关闭生命周期由统一模块宿主驱动。 */
+    private final ModuleHost moduleHost = new ModuleHost();
+    private final Map<String, PluginGeneration> generations = new ConcurrentHashMap<>();
 
     /** 能力注册总表：所有插件注册的事件处理器与命令树。 */
     @Getter
@@ -358,6 +366,7 @@ public final class PluginRuntime {
             if (fiber.tryMarkActive()) {
                 log.info("插件已加载: {} | 贡献能力 {}",
                         LogStringUtil.buildBrightBlueLog(fiber.getId()), registry.kindsOf(fiber));
+                registerGeneration(fiber);
                 return true;
             }
 
@@ -542,7 +551,7 @@ public final class PluginRuntime {
                     removedServices.stream().map(Class::getName).toList());
         }
 
-        List<String> failures = fiber.dispose();
+        List<String> failures = disposeFiber(fiber);
 
         // 索引必须清掉，即使卸载过程中有清理失败——
         // 否则会出现「已卸载却仍在分发表里」的悬挂引用
@@ -563,6 +572,38 @@ public final class PluginRuntime {
             log.warn("插件 {} 已卸载，但有 {} 项清理失败: {}", pluginId, failures.size(), failures);
         }
         return failures;
+    }
+
+    private void registerGeneration(PluginFiber fiber) {
+        try {
+            PluginFiberModule module = new PluginFiberModule(fiber);
+            ModuleGeneration generation = moduleHost.create(
+                    new ModuleDescriptor("plugin:" + fiber.getId(), "loaded"), ignored -> module);
+            generation.start();
+            generation.activate();
+            generations.put(fiber.getId(), new PluginGeneration(generation, module));
+        } catch (RuntimeException error) {
+            // 极端情况下仍保留旧的直接卸载路径，不阻断已经成功的插件加载。
+            log.error("为插件 {} 创建 ModuleHost 代际失败，卸载将退回 Fiber 直接释放", fiber.getId(), error);
+        }
+    }
+
+    private List<String> disposeFiber(PluginFiber fiber) {
+        PluginGeneration managed = generations.remove(fiber.getId());
+        if (managed == null) {
+            return fiber.dispose();
+        }
+        try {
+            managed.generation.stop(java.time.Duration.ZERO);
+            return managed.module.failures();
+        } catch (ModuleLifecycleException error) {
+            List<String> failures = managed.module.failures();
+            return failures.isEmpty() ? List.of(error.getClass().getSimpleName() + ": " + error.getMessage())
+                    : failures;
+        }
+    }
+
+    private record PluginGeneration(ModuleGeneration generation, PluginFiberModule module) {
     }
 
     /**
