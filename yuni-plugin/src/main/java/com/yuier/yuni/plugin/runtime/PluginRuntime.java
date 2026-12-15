@@ -219,6 +219,22 @@ public final class PluginRuntime {
     }
 
     /**
+     * 运行期发布一项能力（例如适配器上线后提供 YuniBot），随后推进等待依赖的插件。
+     * @return 本次因此成功激活的插件数量
+     */
+    public <T> int publishService(Class<T> type, T impl) {
+        registerService(type, impl);
+        return activatePending();
+    }
+
+    /**
+     * 仅在服务仍由 expected 提供时撤销它；已被其他实例替换时保持现状。
+     */
+    public boolean withdrawService(Class<?> type, Object expected) {
+        return services.unregisterInstance(type, expected);
+    }
+
+    /**
      * 注册框架内置服务（自动按实现的接口类型登记）。
      *
      * <p>与 {@link #registerService(Class, Object)} 的区别：本方法按传入对象

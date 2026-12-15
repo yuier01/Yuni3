@@ -126,6 +126,17 @@ public final class ServiceRegistry {
     }
 
     /**
+     * 仅当当前注册的仍是 expected 实例时注销，避免撤下已被替换的新提供者。
+     */
+    public boolean unregisterInstance(Class<?> type, Object expected) {
+        if (type == null || expected == null) {
+            return false;
+        }
+        ServiceEntry current = entries.get(type);
+        return current != null && current.instance() == expected && entries.remove(type, current);
+    }
+
+    /**
      * 注销一个由指定 Fiber 提供的服务。
      *
      * <p>只有当前提供者与传入的 Fiber 一致时才移除——避免「A 插件卸载时
