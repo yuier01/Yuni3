@@ -58,35 +58,52 @@ public class YuniContactManager {
      * 初始化群组 ID 集合
      */
     private void initGroupIdSet() {
-        if (!botOnline()) {
+        var lease = botCapabilities == null ? null
+                : botCapabilities.firstLease(YuniBot.class).orElse(null);
+        if (lease == null || !botOnline(lease.capability())) {
+            if (lease != null) lease.close();
             log.warn("机器人当前没有在线连接，跳过群组缓存初始化");
             return;
         }
-        getYuniBot().getGroupList().ifPresent(groupList -> {
-            for (BotGroupInfo groupInfo : groupList) {
-                yuniContactContainer.addGroupId(groupInfo.getGroupId());
-            }
-        });
+        try {
+            lease.capability().getGroupList().ifPresent(groupList -> {
+                for (BotGroupInfo groupInfo : groupList) {
+                    yuniContactContainer.addGroupId(groupInfo.getGroupId());
+                }
+            });
+        } finally {
+            lease.close();
+        }
     }
 
     /**
      * 初始化成员群组映射
      */
     private void initMemberGroupMap() {
-        if (!botOnline()) {
+        var lease = botCapabilities == null ? null
+                : botCapabilities.firstLease(YuniBot.class).orElse(null);
+        if (lease == null || !botOnline(lease.capability())) {
+            if (lease != null) lease.close();
             return;
         }
-        yuniContactContainer.getGroupIdSet().forEach(groupId -> {
-            getYuniBot().getGroupMemberList(groupId.toString()).ifPresent(memberList -> {
-                for (BotGroupMemberInfo memberInfo : memberList) {
-                    yuniContactContainer.addMemberGroupMap(memberInfo.getUserId(), groupId);
-                }
+        try {
+            yuniContactContainer.getGroupIdSet().forEach(groupId -> {
+                lease.capability().getGroupMemberList(groupId.toString()).ifPresent(memberList -> {
+                    for (BotGroupMemberInfo memberInfo : memberList) {
+                        yuniContactContainer.addMemberGroupMap(memberInfo.getUserId(), groupId);
+                    }
+                });
             });
-        });
+        } finally {
+            lease.close();
+        }
     }
 
     private boolean botOnline() {
-        YuniBot bot = getYuniBot();
+        return botOnline(getYuniBot());
+    }
+
+    private boolean botOnline(YuniBot bot) {
         return bot != null && bot.getStatus() == BotStatus.ONLINE;
     }
 

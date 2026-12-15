@@ -31,19 +31,24 @@ public class DashboardService {
      * @return Bot 状态信息
      */
     public BotStatusResp getBotStatus() {
-        YuniBot yuniBot = botCapabilities.first(YuniBot.class).orElse(null);
-        if (yuniBot == null) {
+        var lease = botCapabilities.firstLease(YuniBot.class).orElse(null);
+        if (lease == null) {
             return new BotStatusResp("", "", false, "未接入适配器", "");
         }
-        Bot bot = SpringContextUtil.getBean(Bot.class);
-        BotStatus status = yuniBot.getStatus();
-        return new BotStatusResp(
-                yuniBot.getBotId(),
-                bot.getNickName(),
-                status == BotStatus.ONLINE,
-                statusText(status),
-                yuniBot.getPlatform()
-        );
+        try {
+            YuniBot yuniBot = lease.capability();
+            Bot bot = SpringContextUtil.getBean(Bot.class);
+            BotStatus status = yuniBot.getStatus();
+            return new BotStatusResp(
+                    yuniBot.getBotId(),
+                    bot.getNickName(),
+                    status == BotStatus.ONLINE,
+                    statusText(status),
+                    yuniBot.getPlatform()
+            );
+        } finally {
+            lease.close();
+        }
     }
 
     /**
@@ -99,13 +104,17 @@ public class DashboardService {
      * @return 群组数量
      */
     private int getGroupCount() {
-        YuniBot yuniBot = botCapabilities.first(YuniBot.class).orElse(null);
-        if (yuniBot == null) {
+        var lease = botCapabilities.firstLease(YuniBot.class).orElse(null);
+        if (lease == null) {
             return 0;
         }
-        return yuniBot.getGroupList()
-                .map(list -> list.size())
-                .orElse(0);
+        try {
+            return lease.capability().getGroupList()
+                    .map(list -> list.size())
+                    .orElse(0);
+        } finally {
+            lease.close();
+        }
     }
 
     /**

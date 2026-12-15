@@ -47,9 +47,15 @@ public class GroupService {
      * @return 群组信息列表
      */
     public List<BotGroupInfo> listGroups() {
-        return botCapabilities.first(YuniBot.class)
-                .flatMap(YuniBot::getGroupList)
-                .orElse(List.of());
+        var lease = botCapabilities.firstLease(YuniBot.class).orElse(null);
+        if (lease == null) {
+            return List.of();
+        }
+        try {
+            return lease.capability().getGroupList().orElse(List.of());
+        } finally {
+            lease.close();
+        }
     }
 
     /**
