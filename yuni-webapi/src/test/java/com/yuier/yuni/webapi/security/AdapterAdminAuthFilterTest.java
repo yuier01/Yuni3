@@ -64,6 +64,14 @@ class AdapterAdminAuthFilterTest {
         filter.doFilter(nonAdmin, new MockHttpServletResponse(), nonAdminChain);
         assertNotNull(nonAdminChain.getRequest(), "非管理接口不由管理面过滤器接管");
 
+        MockHttpServletRequest proxied = request("/admin/plugin/list", "127.0.0.1");
+        proxied.addHeader("X-Forwarded-For", "203.0.113.8");
+        MockHttpServletResponse proxiedResponse = new MockHttpServletResponse();
+        MockFilterChain proxiedChain = new MockFilterChain();
+        filter.doFilter(proxied, proxiedResponse, proxiedChain);
+        assertEquals(403, proxiedResponse.getStatus(), "代理到回环的请求不能绕过本机限制");
+        assertNull(proxiedChain.getRequest());
+
         MockHttpServletRequest preflight = request("/admin/adapter/update", "10.0.0.8");
         preflight.setMethod("OPTIONS");
         MockFilterChain preflightChain = new MockFilterChain();

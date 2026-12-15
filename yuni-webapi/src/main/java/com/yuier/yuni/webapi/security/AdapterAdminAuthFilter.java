@@ -52,8 +52,8 @@ public class AdapterAdminAuthFilter extends OncePerRequestFilter {
                 reject(response, 401, "管理接口令牌缺失或无效");
                 return;
             }
-        } else if (!LOOPBACK_ADDRESSES.contains(request.getRemoteAddr())) {
-            reject(response, 403, "未配置管理令牌，仅允许本机访问");
+        } else if (!LOOPBACK_ADDRESSES.contains(request.getRemoteAddr()) || proxied(request)) {
+            reject(response, 403, "未配置管理令牌，仅允许未经代理的本机直连访问");
             return;
         }
         filterChain.doFilter(request, response);
@@ -70,6 +70,16 @@ public class AdapterAdminAuthFilter extends OncePerRequestFilter {
             return value.isEmpty() ? null : value;
         }
         return null;
+    }
+
+    /**
+     * 本机反向代理的 remoteAddr 也是回环地址；存在转发头时不能把请求当作直接本机访问。
+     * 需要经代理提供管理面时，应配置显式管理令牌。
+     */
+    private static boolean proxied(HttpServletRequest request) {
+        return request.getHeader("Forwarded") != null
+                || request.getHeader("X-Forwarded-For") != null
+                || request.getHeader("X-Real-IP") != null;
     }
 
     private static void reject(HttpServletResponse response, int status, String message) throws IOException {
