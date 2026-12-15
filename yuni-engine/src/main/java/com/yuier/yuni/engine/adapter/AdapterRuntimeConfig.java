@@ -3,6 +3,7 @@ package com.yuier.yuni.engine.adapter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.AdapterHostServices;
+import com.yuier.yuni.core.bot.AdapterHttpGateway;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.engine.event.EventBridge;
@@ -23,6 +24,11 @@ import java.io.IOException;
  */
 @Configuration
 public class AdapterRuntimeConfig {
+
+    @Bean
+    public AdapterHttpGatewayService adapterHttpGatewayService() {
+        return new AdapterHttpGatewayService();
+    }
 
     @Bean
     public AdapterDesiredStateStore adapterDesiredStateStore(
@@ -58,10 +64,12 @@ public class AdapterRuntimeConfig {
     }
 
     @Bean
-    public AdapterHostServices adapterHostServices(ObjectMapper objectMapper, JsonCodec jsonCodec) {
+    public AdapterHostServices adapterHostServices(ObjectMapper objectMapper, JsonCodec jsonCodec,
+                                                   AdapterHttpGatewayService httpGateway) {
         return new SimpleAdapterHostServices()
                 .register(ObjectMapper.class, objectMapper)
-                .register(JsonCodec.class, jsonCodec);
+                .register(JsonCodec.class, jsonCodec)
+                .register(AdapterHttpGateway.class, httpGateway);
     }
 
     @Bean(destroyMethod = "shutdown")
