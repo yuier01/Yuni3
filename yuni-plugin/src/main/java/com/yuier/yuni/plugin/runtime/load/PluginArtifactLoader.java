@@ -7,6 +7,8 @@ import com.yuier.yuni.plugin.api.PluginDescriptor;
 import com.yuier.yuni.plugin.runtime.PluginArtifact;
 import com.yuier.yuni.plugin.runtime.PluginFiber;
 import com.yuier.yuni.plugin.runtime.PluginRuntime;
+import com.yuier.yuni.runtime.artifact.ModuleClassLoader;
+import com.yuier.yuni.runtime.artifact.ModuleClassLoaderFactory;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,7 +30,7 @@ import java.util.jar.JarFile;
 import java.util.stream.Stream;
 
 /**
- * 插件加载单元加载器——扫描 jar、解析描述文件、用 child-first 类加载器加载插件类。
+ * 插件加载单元加载器——扫描 jar、解析描述文件、用宿主的隔离类加载器加载插件类。
  *
  * <h2>加载单元是什么</h2>
  * <p>一个 {@link PluginArtifact} 对应一个 jar，只承担两件事：定位 jar 文件、
@@ -36,9 +38,10 @@ import java.util.stream.Stream;
  *
  * <h2>保留的现有资产</h2>
  * <ol>
- *   <li><b>{@code PluginClassLoader} 的 child-first 策略</b>——原样沿用。
- *       父加载器取工厂类自己的加载器（fat jar 下为 {@code LaunchedClassLoader}），
- *       这是 2026-08 P0 事故的修复成果，不能回退成 TCCL。</li>
+ *   <li><b>模块类加载器由 yuni-runtime 统一提供。</b>
+ *       框架包 {@code com.yuier.yuni} 由父加载器优先提供，插件私有依赖才采用
+ *       child-first。父加载器取类加载器工厂自身的加载器（fat jar 下为
+ *       {@code LaunchedClassLoader}），这是 2026-08 P0 事故的修复成果，不能回退成 TCCL。</li>
  *   <li><b>扫描阶段加载 jar 内全部类</b>——因此运行期不存在懒加载，
  *       且可以在 Windows 上关闭 jar 文件句柄以支持覆盖更新。</li>
  *   <li><b>元数据从 jar 父目录读取</b>（而非 jar 内）——运维可直接改配置而
@@ -49,12 +52,17 @@ import java.util.stream.Stream;
  * <p>{@code metadata.json} 只描述 jar 本身：{@code id} 与 {@code name}。
  * 插件级的名称、版本、描述、作者由同文件 {@code plugins} 节点提供。</p>
  *
- * @see PluginClassLoader
+ * @see ModuleClassLoader
  * @see PluginArtifact
  */
 @Slf4j
 @RequiredArgsConstructor
 public final class PluginArtifactLoader {
+
+    /**
+     * 框架契约及实现由宿主类加载器统一提供，避免插件携带的框架类副本破坏类型身份。
+     */
+    private static final List<String> SHARED_FRAMEWORK_PACKAGES = List.of("com.yuier.yuni");
 
     /** JSON 映射器，用于解析 jar 描述文件。 */
     private final ObjectMapper objectMapper;
@@ -184,9 +192,9 @@ public final class PluginArtifactLoader {
         ArtifactMetadata metadata = readArtifactMetadata(artifactDir, jarFile.getName());
         String artifactId = metadata.getId();
 
-        // 为每个插件 jar 包创建类加载器，其父加载器为 PluginClassLoaderFactory 自身的父加载器
-        // 确保能看见框架类，这样在重载插件的场景下，可以确保解析框架类，成功重载
-        try (PluginClassLoader classLoader = PluginClassLoaderFactory.create(jarFile)) {
+        // 每个插件 jar 使用一代隔离类加载器；框架包由宿主优先提供，保持契约类型一致。
+        try (ModuleClassLoader classLoader = ModuleClassLoaderFactory.create(
+                jarFile.toPath(), SHARED_FRAMEWORK_PACKAGES)) {
             PluginArtifact artifact = PluginArtifact.jar(
                     artifactId,
                     metadata.getName(),
@@ -255,7 +263,7 @@ public final class PluginArtifactLoader {
      * @throws IOException 读取 jar 失败
      */
     private List<Class<?>> discoverPluginClasses(File jarFile,
-                                                  PluginClassLoader classLoader) throws IOException {
+                                                  ModuleClassLoader classLoader) throws IOException {
         List<Class<?>> classes = new ArrayList<>();
         try (JarFile jar = new JarFile(jarFile)) {
             Enumeration<JarEntry> entries = jar.entries();

@@ -251,7 +251,7 @@ public final class RedisYuniCache implements YuniCache {
     /**
      * 把缓存值编码为 JSON 字符串。
      *
-     * <p>不使用 Redis 的默认类型信息：插件类由 PluginClassLoader 加载，
+ * <p>不使用 Redis 的默认类型信息：插件类由 ModuleClassLoader 隔离加载，
      * 核心 ObjectMapper 看不到这些类型。存字符串、按调用方 Class 反序列化
      * 可以避开这个 ClassLoader 边界。</p>
      *
