@@ -8,10 +8,13 @@ import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.BotUnavailableException;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.event.BotEventCallback;
+import com.yuier.yuni.core.event.YuniEvent;
 import com.yuier.yuni.runtime.module.ModuleGenerationId;
 import com.yuier.yuni.runtime.module.ModuleHost;
 import com.yuier.yuni.runtime.module.ModuleState;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -29,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -36,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -275,6 +280,37 @@ class AdapterSupervisorTest {
         thirdRun.supervisor.shutdown();
     }
 
+    @Test
+    void eventGateDropsLateEventsFromTheOldGenerationAfterConfigurationSwitch() {
+        FakeProvider provider = new FakeProvider();
+        BotEventCallback downstream = mock(BotEventCallback.class);
+        Fixture fixture = new Fixture(provider, Duration.ofMillis(100), null, downstream);
+        fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
+        ArgumentCaptor<Object> oldCallbackCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(provider.created.get(0)).setEventCallback(oldCallbackCaptor.capture());
+        BotEventCallback oldCallback =
+                assertInstanceOf(BotEventCallback.class, oldCallbackCaptor.getValue());
+        YuniEvent event = mock(YuniEvent.class);
+        oldCallback.onEvent(event);
+        verify(downstream, times(1)).onEvent(event);
+
+        fixture.supervisor.updateConfiguration("first", Map.of("value", 2));
+        ArgumentCaptor<Object> newCallbackCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(provider.created.get(1)).setEventCallback(newCallbackCaptor.capture());
+        BotEventCallback newCallback =
+                assertInstanceOf(BotEventCallback.class, newCallbackCaptor.getValue());
+
+        oldCallback.onEvent(event);
+        verify(downstream, times(1)).onEvent(event);
+        newCallback.onEvent(event);
+        verify(downstream, times(2)).onEvent(event);
+
+        fixture.supervisor.stop("first");
+        newCallback.onEvent(event);
+        verify(downstream, times(2)).onEvent(event);
+        fixture.supervisor.shutdown();
+    }
+
     private static AdapterInstanceSpec spec(String id, String botId, Map<String, Object> config) {
         return new AdapterInstanceSpec(id, "fake", BotKey.of("fake", botId), config);
     }
@@ -298,18 +334,24 @@ class AdapterSupervisorTest {
 
         private final ModuleHost host = new ModuleHost();
         private final BotRegistry registry = new BotRegistry();
-        private final Object callback = new Object();
+        private final Object callback;
         private final AdapterSupervisor supervisor;
 
         private Fixture(FakeProvider provider) {
-            this(provider, Duration.ofMillis(100));
+            this(provider, Duration.ofMillis(100), null, new Object());
         }
 
         private Fixture(FakeProvider provider, Duration drainTimeout) {
-            this(provider, drainTimeout, null);
+            this(provider, drainTimeout, null, new Object());
         }
 
         private Fixture(FakeProvider provider, Duration drainTimeout, AdapterDesiredStateStore store) {
+            this(provider, drainTimeout, store, new Object());
+        }
+
+        private Fixture(FakeProvider provider, Duration drainTimeout,
+                        AdapterDesiredStateStore store, Object callback) {
+            this.callback = callback;
             supervisor = new AdapterSupervisor(host, registry, List.of(provider), callback,
                     Duration.ofMillis(500), drainTimeout, store);
         }
