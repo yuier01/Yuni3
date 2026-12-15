@@ -1,15 +1,11 @@
 package com.yuier.yuni.engine.manager.init;
 
-import com.yuier.yuni.adapter.config.OneBotProperties;
-import com.yuier.yuni.adapter.onebot.managed.OneBotWsAdapterProvider;
-import com.yuier.yuni.adapter.onebot.managed.OneBotHttpAdapterProvider;
 import com.yuier.yuni.core.bot.BotHandle;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.YuniBotFactory;
 import com.yuier.yuni.engine.bot.ManagedBotModule;
-import com.yuier.yuni.engine.adapter.AdapterInstanceSpec;
 import com.yuier.yuni.engine.adapter.AdapterOperationException;
 import com.yuier.yuni.engine.adapter.AdapterStatus;
 import com.yuier.yuni.engine.adapter.AdapterSupervisor;
@@ -25,7 +21,6 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.stereotype.Component;
@@ -54,7 +49,7 @@ public class BotManager {
     @Value("${bot.qq:0}")
     private String botId;
 
-    @Autowired
+    @Autowired(required = false)
     private List<YuniBotFactory> botFactories;
     @Autowired
     private EventBridge eventBridge;
@@ -66,9 +61,6 @@ public class BotManager {
     private ModuleHost moduleHost;
     @Autowired
     private AdapterSupervisor adapterSupervisor;
-    @Autowired
-    private ObjectProvider<OneBotProperties> oneBotPropertiesProvider;
-
     @Getter
     private BotHandle bot;
 
@@ -91,28 +83,42 @@ public class BotManager {
             log.warn("机器人已经启动，忽略重复初始化");
             return;
         }
-        if (protocolType == null || protocolType.isBlank()) {
-            log.warn("未配置 yuni.protocol.type，跳过 bot 连接初始化");
-            return;
+        if (adapterSupervisor != null) {
+            Optional<List<AdapterStatus>> restored;
+            try {
+                restored = adapterSupervisor.restoreDesired();
+            } catch (AdapterOperationException e) {
+                throw new IllegalStateException("恢复适配器期望状态失败: " + e.getMessage(), e);
+            }
+            if (restored.isPresent()) {
+                List<AdapterStatus> statuses = restored.get();
+                if (statuses.isEmpty()) {
+                    log.info("当前没有已配置的适配器实例，系统以无入站模式运行");
+                    return;
+                }
+                AdapterStatus preferred = statuses.stream()
+                        .filter(status -> botId.equals(status.botKey().botId()))
+                        .findFirst()
+                        .orElse(statuses.get(0));
+                exposeDefaultBot(preferred.botKey());
+                log.info("已恢复 {} 个适配器实例，默认句柄 {}", statuses.size(), preferred.botKey());
+                return;
+            }
         }
-        OneBotProperties oneBotProperties = oneBotPropertiesProvider != null
-                ? oneBotPropertiesProvider.getIfAvailable() : null;
-        String managedProtocol = oneBotProperties == null ? null
-                : "ws".equalsIgnoreCase(oneBotProperties.getMode()) ? "onebot"
-                : "http".equalsIgnoreCase(oneBotProperties.getMode()) ? "onebot-http" : null;
-        if (managedProtocol != null && adapterSupervisor != null && adapterSupervisor.supports(managedProtocol)) {
-            startManagedOneBot(oneBotProperties, managedProtocol);
+        if (protocolType == null || protocolType.isBlank()) {
+            log.info("未配置启动时适配器工厂，系统以无入站模式运行");
             return;
         }
 
-        YuniBotFactory factory = botFactories.stream()
+        List<YuniBotFactory> availableFactories = botFactories == null ? List.of() : botFactories;
+        YuniBotFactory factory = availableFactories.stream()
                 .filter(f -> protocolType.equals(f.getProtocolType()))
                 .findFirst()
                 .orElse(null);
 
         if (factory == null) {
-            log.error("未找到匹配的 YuniBotFactory: protocolType={}, 可用工厂: {}",
-                    protocolType, botFactories.stream().map(YuniBotFactory::getProtocolType).toList());
+            log.info("没有启动时适配器工厂 (protocolType={})，适配器实例需由制品创建",
+                    protocolType);
             return;
         }
 
@@ -139,45 +145,6 @@ public class BotManager {
         DefaultSingletonBeanRegistry registry =
                 (DefaultSingletonBeanRegistry) applicationContext.getBeanFactory();
         registry.registerSingleton("yuniBot", bot);
-    }
-
-    /**
-     * WS 模式下首个实例也走适配器编排器，之后的管理操作可以看到并修改同一个实例。
-     */
-    private void startManagedOneBot(OneBotProperties properties, String protocolType) {
-        Optional<List<AdapterStatus>> restored;
-        try {
-            restored = adapterSupervisor.restoreDesired();
-        } catch (AdapterOperationException e) {
-            throw new IllegalStateException("恢复适配器期望状态失败: " + e.getMessage(), e);
-        }
-        if (restored.isPresent()) {
-            List<AdapterStatus> statuses = restored.get();
-            if (statuses.isEmpty()) {
-                log.warn("持久化的适配器期望状态为空，不自动创建默认 Bot");
-                return;
-            }
-            AdapterStatus preferred = statuses.stream()
-                    .filter(status -> "onebot".equals(status.protocolType()) && botId.equals(status.botKey().botId()))
-                    .findFirst()
-                    .orElse(statuses.get(0));
-            exposeDefaultBot(preferred.botKey());
-            log.info("已从持久化配置恢复 {} 个适配器实例，默认句柄 {}", statuses.size(), preferred.botKey());
-            return;
-        }
-
-        AdapterInstanceSpec spec = new AdapterInstanceSpec(
-                "onebot-default", protocolType, BotKey.of("onebot", botId),
-                "onebot-http".equals(protocolType)
-                        ? OneBotHttpAdapterProvider.configurationFrom(properties)
-                        : OneBotWsAdapterProvider.configurationFrom(properties));
-        try {
-            AdapterStatus status = adapterSupervisor.add(spec);
-            log.info("Bot [{}] 已由适配器编排器启动，代际 {}", spec.botKey().botId(), status.generationId());
-        } catch (AdapterOperationException e) {
-            log.error("Bot [{}] 启动失败: {}", spec.botKey().botId(), e.getMessage(), e);
-        }
-        exposeDefaultBot(spec.botKey());
     }
 
     private void exposeDefaultBot(BotKey key) {

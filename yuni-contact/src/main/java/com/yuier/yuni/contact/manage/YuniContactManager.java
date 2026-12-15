@@ -27,7 +27,11 @@ public class YuniContactManager {
     YuniContactContainer yuniContactContainer;
 
     private YuniBot getYuniBot() {
-        return SpringContextUtil.getBean(YuniBot.class);
+        try {
+            return SpringContextUtil.getBean(YuniBot.class);
+        } catch (RuntimeException noBot) {
+            return null;
+        }
     }
 
     public void init() {

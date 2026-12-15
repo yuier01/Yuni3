@@ -22,11 +22,6 @@
         <!-- 引入其他子模块 -->
         <dependency>
             <groupId>com.yuier.yuni</groupId>
-            <artifactId>yuni-adapter</artifactId>
-            <version>0.1.0</version>
-        </dependency>
-        <dependency>
-            <groupId>com.yuier.yuni</groupId>
             <artifactId>yuni-engine</artifactId>
             <version>0.1.0</version>
         </dependency>

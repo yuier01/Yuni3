@@ -29,8 +29,14 @@ public class DashboardService {
      * @return Bot 状态信息
      */
     public BotStatusResp getBotStatus() {
-        YuniBot yuniBot = SpringContextUtil.getBean(YuniBot.class);
-        Bot bot = SpringContextUtil.getBean(Bot.class);
+        YuniBot yuniBot;
+        Bot bot;
+        try {
+            yuniBot = SpringContextUtil.getBean(YuniBot.class);
+            bot = SpringContextUtil.getBean(Bot.class);
+        } catch (RuntimeException noAdapter) {
+            return new BotStatusResp("", "", false, "未接入适配器", "");
+        }
         BotStatus status = yuniBot.getStatus();
         return new BotStatusResp(
                 yuniBot.getBotId(),
@@ -94,7 +100,12 @@ public class DashboardService {
      * @return 群组数量
      */
     private int getGroupCount() {
-        YuniBot yuniBot = SpringContextUtil.getBean(YuniBot.class);
+        YuniBot yuniBot;
+        try {
+            yuniBot = SpringContextUtil.getBean(YuniBot.class);
+        } catch (RuntimeException noAdapter) {
+            return 0;
+        }
         return yuniBot.getGroupList()
                 .map(list -> list.size())
                 .orElse(0);

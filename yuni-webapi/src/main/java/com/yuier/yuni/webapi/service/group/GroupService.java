@@ -45,8 +45,12 @@ public class GroupService {
      * @return 群组信息列表
      */
     public List<BotGroupInfo> listGroups() {
-        YuniBot yuniBot = SpringContextUtil.getBean(YuniBot.class);
-        return yuniBot.getGroupList().orElse(List.of());
+        try {
+            YuniBot yuniBot = SpringContextUtil.getBean(YuniBot.class);
+            return yuniBot.getGroupList().orElse(List.of());
+        } catch (RuntimeException noAdapter) {
+            return List.of();
+        }
     }
 
     /**
