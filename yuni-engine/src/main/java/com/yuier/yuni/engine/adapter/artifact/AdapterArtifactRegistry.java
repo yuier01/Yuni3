@@ -3,8 +3,10 @@ package com.yuier.yuni.engine.adapter.artifact;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.AdapterExtension;
 import com.yuier.yuni.core.bot.AdapterHostServices;
 import com.yuier.yuni.engine.adapter.AdapterOperationException;
+import com.yuier.yuni.engine.adapter.DefaultAdapterContext;
 import com.yuier.yuni.runtime.artifact.ArtifactStore;
 import com.yuier.yuni.runtime.artifact.ModuleClassLoader;
 import com.yuier.yuni.runtime.artifact.ModuleClassLoaderFactory;
@@ -99,15 +101,18 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
                 }
             }
             loader = ModuleClassLoaderFactory.create(stored.path(), SHARED_FRAMEWORK);
-            AdapterProvider provider = instantiate(loader, manifest);
-            if (hostServices != null) {
-                provider.attach(hostServices);
-            }
-            Installed installed = new Installed(manifest, stored, loader, provider);
+            LoadedEntry entry = instantiate(loader, manifest);
+            Installed installed = new Installed(manifest, stored, loader, entry.providers(), entry.context());
             byDigest.put(stored.digest(), installed);
             loader = null;
-            if (!activeDigests.containsKey(manifest.protocolType()) && !builtins.containsKey(manifest.protocolType())) {
-                activeDigests.put(manifest.protocolType(), stored.digest());
+            boolean pointerChanged = false;
+            for (String protocol : entry.providers().keySet()) {
+                if (!activeDigests.containsKey(protocol) && !builtins.containsKey(protocol)) {
+                    activeDigests.put(protocol, stored.digest());
+                    pointerChanged = true;
+                }
+            }
+            if (pointerChanged) {
                 persistPointers();
             }
             log.info("适配器制品已安装: {}@{} protocol={} digest={}",
@@ -205,11 +210,7 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
             throw new AdapterOperationException("协议 " + protocol + " 仍有活动实例，不能卸载适配器实现");
         }
         byDigest.remove(digest);
-        try {
-            installed.provider.close();
-        } catch (RuntimeException e) {
-            log.warn("关闭适配器提供者失败: {}", installed.manifest.id(), e);
-        }
+        closeProviders(installed);
         closeQuietly(installed.loader);
         try {
             Files.deleteIfExists(installed.stored.path());
@@ -229,7 +230,7 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
         if (digest != null) {
             Installed installed = byDigest.get(digest);
             if (installed != null) {
-                return installed.provider;
+                return installed.providers().get(protocol);
             }
         }
         AdapterProvider builtin = builtins.get(protocol);
@@ -242,7 +243,8 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
     public synchronized boolean supports(String protocolType) {
         String protocol = normalize(protocolType);
         String digest = activeDigests.get(protocol);
-        return (digest != null && byDigest.containsKey(digest)) || builtins.containsKey(protocol);
+        Installed installed = digest == null ? null : byDigest.get(digest);
+        return (installed != null && installed.providers().containsKey(protocol)) || builtins.containsKey(protocol);
     }
 
     public synchronized Path root() {
@@ -259,8 +261,8 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
                     AdapterArtifactManifest manifest = readManifest(file, objectMapper);
                     ModuleClassLoader loader = ModuleClassLoaderFactory.create(file, SHARED_FRAMEWORK);
                     try {
-                        AdapterProvider provider = instantiate(loader, manifest);
-                        byDigest.put(digest, new Installed(manifest, stored, loader, provider));
+                        LoadedEntry entry = instantiate(loader, manifest);
+                        byDigest.put(digest, new Installed(manifest, stored, loader, entry.providers(), entry.context()));
                     } catch (RuntimeException e) {
                         closeQuietly(loader);
                         throw e;
@@ -321,22 +323,46 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
         }
     }
 
-    private static AdapterProvider instantiate(ModuleClassLoader loader, AdapterArtifactManifest manifest) {
+    private LoadedEntry instantiate(ModuleClassLoader loader, AdapterArtifactManifest manifest) {
         try {
             Class<?> type = Class.forName(manifest.providerClass(), true, loader);
-            if (!AdapterProvider.class.isAssignableFrom(type)
-                    || type.isInterface() || Modifier.isAbstract(type.getModifiers())) {
-                throw new IllegalArgumentException("提供者必须实现 AdapterProvider: " + manifest.providerClass());
+            if (type.isInterface() || Modifier.isAbstract(type.getModifiers())) {
+                throw new IllegalArgumentException("适配器入口不能是接口或抽象类: " + manifest.providerClass());
             }
-            AdapterProvider provider = (AdapterProvider) type.getConstructor().newInstance();
-            if (!provider.protocolType().equalsIgnoreCase(manifest.protocolType())) {
-                throw new IllegalArgumentException("提供者 protocolType 与清单不一致: "
-                        + provider.protocolType() + " != " + manifest.protocolType());
+            Object entry = type.getConstructor().newInstance();
+            Map<String, AdapterProvider> registered = new LinkedHashMap<>();
+            DefaultAdapterContext context = null;
+            if (entry instanceof AdapterExtension extension) {
+                context = new DefaultAdapterContext(hostServices);
+                extension.apply(context);
+                for (Map.Entry<String, AdapterProvider> item : context.protocols().entrySet()) {
+                    AdapterProvider provider = item.getValue();
+                    if (!provider.protocolType().equalsIgnoreCase(item.getKey())) {
+                        throw new IllegalArgumentException("提供者 protocolType 与注册协议不一致: "
+                                + provider.protocolType() + " != " + item.getKey());
+                    }
+                    registered.put(item.getKey(), provider);
+                }
+            } else if (entry instanceof AdapterProvider provider) {
+                registered.put(provider.protocolType().toLowerCase(Locale.ROOT), provider);
+            } else {
+                throw new IllegalArgumentException("适配器入口必须实现 AdapterExtension 或 AdapterProvider: "
+                        + manifest.providerClass());
             }
-            return provider;
+            if (!registered.containsKey(manifest.protocolType())) {
+                throw new IllegalArgumentException("适配器入口未注册清单协议: " + manifest.protocolType());
+            }
+            for (AdapterProvider provider : registered.values()) {
+                if (hostServices != null) {
+                    provider.attach(hostServices);
+                }
+            }
+            return new LoadedEntry(Map.copyOf(registered), context);
         } catch (ReflectiveOperationException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             throw new IllegalArgumentException("实例化适配器提供者失败: " + cause, cause);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("执行适配器扩展失败: " + e.getMessage(), e);
         }
     }
 
@@ -364,20 +390,34 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
     @Override
     public synchronized void close() {
         for (Installed installed : byDigest.values()) {
-            try {
-                installed.provider.close();
-            } catch (RuntimeException e) {
-                log.warn("关闭适配器提供者失败: {}", installed.manifest.id(), e);
-            }
+            closeProviders(installed);
             closeQuietly(installed.loader);
         }
         byDigest.clear();
         activeDigests.clear();
     }
 
+    private record LoadedEntry(Map<String, AdapterProvider> providers, DefaultAdapterContext context) {
+    }
+
+    private void closeProviders(Installed installed) {
+        if (installed.context() != null) {
+            installed.context().close();
+            return;
+        }
+        for (AdapterProvider provider : installed.providers().values()) {
+            try {
+                provider.close();
+            } catch (RuntimeException e) {
+                log.warn("关闭适配器提供者失败: {}", installed.manifest.id(), e);
+            }
+        }
+    }
+
     private record Installed(AdapterArtifactManifest manifest,
                              StoredArtifact stored,
                              ModuleClassLoader loader,
-                             AdapterProvider provider) {
+                             Map<String, AdapterProvider> providers,
+                             DefaultAdapterContext context) {
     }
 }
