@@ -3,6 +3,7 @@ package com.yuier.yuni.adapter.onebot.transport.http;
 import com.yuier.yuni.adapter.config.OneBotProperties;
 import com.yuier.yuni.adapter.onebot.transport.OneBotTransport;
 import com.yuier.yuni.core.bot.BotKey;
+import com.yuier.yuni.core.bot.AdapterHttpGateway;
 import com.yuier.yuni.core.bot.JsonCodec;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
@@ -35,6 +36,8 @@ public class OneBotHttpTransport implements OneBotTransport {
     private final RestTemplate restTemplate;
     private final BotKey managedBotKey;
     private final OneBotHttpEndpointRegistry endpointRegistry;
+    private final AdapterHttpGateway hostGateway;
+    private volatile AutoCloseable hostRoute;
 
     /** 事件回调（由 OneBotBot 注入） */
     private Consumer<String> eventCallback;
@@ -46,14 +49,36 @@ public class OneBotHttpTransport implements OneBotTransport {
     public OneBotHttpTransport(OneBotProperties properties,
                                BotKey managedBotKey,
                                OneBotHttpEndpointRegistry endpointRegistry) {
+        this(properties, managedBotKey, endpointRegistry, null);
+    }
+
+    public OneBotHttpTransport(OneBotProperties properties,
+                               BotKey managedBotKey,
+                               OneBotHttpEndpointRegistry endpointRegistry,
+                               AdapterHttpGateway hostGateway) {
         this.properties = properties;
         this.managedBotKey = managedBotKey;
         this.endpointRegistry = endpointRegistry;
+        this.hostGateway = hostGateway;
         this.restTemplate = new RestTemplate();
     }
 
     @Override
     public CompletableFuture<Void> connect() {
+        if (managedBotKey != null && hostGateway != null) {
+            try {
+                hostRoute = hostGateway.register(managedBotKey.platform(), managedBotKey.botId(),
+                        (body, authorization) -> {
+                            if (!acceptsBearerToken(authorization)) {
+                                return AdapterHttpGateway.Response.unauthorized();
+                            }
+                            receiveEvent(body);
+                            return AdapterHttpGateway.Response.noContent();
+                        });
+            } catch (RuntimeException error) {
+                return CompletableFuture.failedFuture(error);
+            }
+        }
         if (managedBotKey != null && endpointRegistry != null) {
             endpointRegistry.register(managedBotKey, this);
         }
@@ -63,6 +88,15 @@ public class OneBotHttpTransport implements OneBotTransport {
 
     @Override
     public CompletableFuture<Void> disconnect() {
+        AutoCloseable route = hostRoute;
+        hostRoute = null;
+        if (route != null) {
+            try {
+                route.close();
+            } catch (Exception e) {
+                log.warn("[OneBotHttpTransport] 注销宿主 HTTP 路由失败", e);
+            }
+        }
         if (managedBotKey != null && endpointRegistry != null) {
             endpointRegistry.unregister(managedBotKey, this);
         }
@@ -95,6 +129,9 @@ public class OneBotHttpTransport implements OneBotTransport {
 
     @Override
     public boolean isConnected() {
+        if (hostGateway != null) {
+            return hostRoute != null;
+        }
         if (managedBotKey == null || endpointRegistry == null) {
             return true; // 旧 HTTP 路径无连接概念
         }

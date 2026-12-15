@@ -1,12 +1,19 @@
 package com.yuier.yuni.adapter.onebot.managed;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.yuier.yuni.adapter.config.OneBotProperties;
 import com.yuier.yuni.adapter.onebot.OneBotBot;
 import com.yuier.yuni.adapter.onebot.OneBotProtocolHandler;
 import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpEndpointRegistry;
 import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpTransport;
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.AdapterHostServices;
+import com.yuier.yuni.core.bot.AdapterHttpGateway;
+import com.yuier.yuni.core.util.PolymorphicRegistrationProcessor;
+import com.yuier.yuni.adapter.onebot.model.*;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
@@ -26,6 +33,34 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
     private final JsonCodec jsonCodec;
     private final OneBotHttpEndpointRegistry endpoints;
     private final Function<String, String> environmentResolver;
+    private volatile AdapterHttpGateway hostGateway;
+
+    /**
+     * 外部制品无 Spring 实例化入口。HTTP 入站路由在 attach 时从宿主取得。
+     */
+    public OneBotHttpAdapterProvider() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
+        new PolymorphicRegistrationProcessor().applyTo(mapper);
+        mapper.registerSubtypes(
+                new NamedType(MessageEvent.class, "message"),
+                new NamedType(MessageSentEvent.class, "message_sent"),
+                new NamedType(MetaEvent.class, "meta_event"),
+                new NamedType(NoticeEvent.class, "notice"),
+                new NamedType(RequestEvent.class, "request"));
+        JsonCodec codec = new JsonCodec(mapper);
+        this.objectMapper = mapper;
+        this.protocolHandler = new OneBotProtocolHandler(mapper, codec);
+        this.jsonCodec = codec;
+        this.endpoints = null;
+        this.environmentResolver = System::getenv;
+    }
+
+    @Override
+    public void attach(AdapterHostServices host) {
+        this.hostGateway = host.service(AdapterHttpGateway.class);
+    }
 
     public OneBotHttpAdapterProvider(ObjectMapper objectMapper,
                                      OneBotProtocolHandler protocolHandler,
@@ -71,7 +106,7 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
         properties.setMode("http");
         properties.setToken(token);
         properties.getHttp().setUrl(config.url());
-        OneBotHttpTransport transport = new OneBotHttpTransport(properties, botKey, endpoints);
+        OneBotHttpTransport transport = new OneBotHttpTransport(properties, botKey, endpoints, hostGateway);
         return new OneBotBot(properties, protocolHandler, transport, jsonCodec, botKey.botId());
     }
 
