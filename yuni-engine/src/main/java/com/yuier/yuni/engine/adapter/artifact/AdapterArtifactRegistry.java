@@ -1,0 +1,329 @@
+package com.yuier.yuni.engine.adapter.artifact;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.engine.adapter.AdapterOperationException;
+import com.yuier.yuni.runtime.artifact.ArtifactStore;
+import com.yuier.yuni.runtime.artifact.ModuleClassLoader;
+import com.yuier.yuni.runtime.artifact.ModuleClassLoaderFactory;
+import com.yuier.yuni.runtime.artifact.StoredArtifact;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Modifier;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.stream.Stream;
+
+/**
+ * 适配器实现制品仓库与当前协议的提供者选择。
+ *
+ * <p>制品是不可变 jar，每个版本拥有独立模块类加载器。安装不会修改已有实例；
+ * 激活某个版本只影响之后创建的新代际，回滚同样通过激活旧版本完成。正在使用的
+ * 版本或协议下仍有活动实例时不能卸载。</p>
+ */
+public final class AdapterArtifactRegistry implements AutoCloseable {
+
+    private static final Logger log = LoggerFactory.getLogger(AdapterArtifactRegistry.class);
+    public static final String MANIFEST_ENTRY = "META-INF/yuni-adapter-provider.json";
+    private static final List<String> SHARED_FRAMEWORK = List.of("com.yuier.yuni");
+
+    private final ArtifactStore store;
+    private final Path pointerFile;
+    private final ObjectMapper objectMapper;
+    private final Map<String, AdapterProvider> builtins = new LinkedHashMap<>();
+    private final Map<String, Installed> byDigest = new LinkedHashMap<>();
+    private final Map<String, String> activeDigests = new LinkedHashMap<>();
+
+    public AdapterArtifactRegistry(Path directory, ObjectMapper objectMapper, List<AdapterProvider> builtins)
+            throws IOException {
+        Objects.requireNonNull(directory, "directory");
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+        Path root = directory.toAbsolutePath().normalize();
+        Files.createDirectories(root);
+        this.store = new ArtifactStore(root.resolve("store"));
+        this.pointerFile = root.resolve("active-providers.json");
+        for (AdapterProvider provider : builtins) {
+            this.builtins.put(provider.protocolType().toLowerCase(Locale.ROOT), provider);
+        }
+        loadInstalled();
+        loadPointers();
+    }
+
+    public synchronized AdapterArtifactInfo install(Path jarFile) {
+        Objects.requireNonNull(jarFile, "jarFile");
+        StoredArtifact stored;
+        try {
+            stored = store.store(jarFile);
+        } catch (IOException e) {
+            throw new AdapterOperationException("保存适配器制品失败: " + e.getMessage(), e);
+        }
+        Installed existing = byDigest.get(stored.digest());
+        if (existing != null) {
+            return info(existing);
+        }
+        AdapterArtifactManifest manifest;
+        ModuleClassLoader loader = null;
+        try {
+            manifest = readManifest(stored.path(), objectMapper);
+            for (Installed installed : byDigest.values()) {
+                if (installed.manifest.id().equals(manifest.id())
+                        && installed.manifest.version().equals(manifest.version())) {
+                    throw new IllegalArgumentException("适配器制品版本已安装且内容不同: "
+                            + manifest.id() + "@" + manifest.version());
+                }
+            }
+            loader = ModuleClassLoaderFactory.create(stored.path(), SHARED_FRAMEWORK);
+            AdapterProvider provider = instantiate(loader, manifest);
+            Installed installed = new Installed(manifest, stored, loader, provider);
+            byDigest.put(stored.digest(), installed);
+            loader = null;
+            if (!activeDigests.containsKey(manifest.protocolType()) && !builtins.containsKey(manifest.protocolType())) {
+                activeDigests.put(manifest.protocolType(), stored.digest());
+                persistPointers();
+            }
+            log.info("适配器制品已安装: {}@{} protocol={} digest={}",
+                    manifest.id(), manifest.version(), manifest.protocolType(), stored.digest());
+            return info(installed);
+        } catch (RuntimeException e) {
+            if (loader != null) {
+                closeQuietly(loader);
+                try {
+                    Files.deleteIfExists(stored.path());
+                } catch (IOException ignored) {
+                }
+            }
+            throw new AdapterOperationException("安装适配器制品失败: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 激活一个已安装版本，后续创建的新代际使用该提供者；现有实例不变。
+     */
+    public synchronized AdapterArtifactInfo activate(String digest) {
+        Installed installed = byDigest.get(digest);
+        if (installed == null) {
+            throw new AdapterOperationException("适配器制品不存在: " + digest);
+        }
+        activeDigests.put(installed.manifest.protocolType(), digest);
+        persistPointers();
+        return info(installed);
+    }
+
+    /**
+     * 取消外部激活并回落到内置提供者。
+     */
+    public synchronized void useBuiltin(String protocolType) {
+        String protocol = normalize(protocolType);
+        if (!builtins.containsKey(protocol)) {
+            throw new AdapterOperationException("没有该协议的内置适配器提供者: " + protocol);
+        }
+        if (activeDigests.remove(protocol) != null) {
+            persistPointers();
+        }
+    }
+
+    public synchronized List<AdapterArtifactInfo> list() {
+        List<AdapterArtifactInfo> list = new ArrayList<>();
+        for (Installed installed : byDigest.values()) {
+            list.add(info(installed));
+        }
+        return List.copyOf(list);
+    }
+
+    /**
+     * 卸载必须先处于非激活状态，且协议下没有活动实例（由调用方判断）。
+     */
+    public synchronized void uninstall(String digest, Predicate<String> protocolHasLiveInstances) {
+        Installed installed = byDigest.get(digest);
+        if (installed == null) {
+            throw new AdapterOperationException("适配器制品不存在: " + digest);
+        }
+        String protocol = installed.manifest.protocolType();
+        if (digest.equals(activeDigests.get(protocol))) {
+            throw new AdapterOperationException("激活中的适配器版本不能卸载，请先激活其他版本或内置实现");
+        }
+        if (protocolHasLiveInstances.test(protocol)) {
+            throw new AdapterOperationException("协议 " + protocol + " 仍有活动实例，不能卸载适配器实现");
+        }
+        byDigest.remove(digest);
+        closeQuietly(installed.loader);
+        try {
+            Files.deleteIfExists(installed.stored.path());
+        } catch (IOException e) {
+            log.warn("适配器制品文件未能删除: {}", installed.stored.path(), e);
+        }
+        log.info("适配器制品已卸载: {}@{} digest={}",
+                installed.manifest.id(), installed.manifest.version(), digest);
+    }
+
+    /**
+     * 返回协议当前应使用的提供者：激活的外部版本优先，否则使用内置实现。
+     */
+    public synchronized AdapterProvider resolve(String protocolType) {
+        String protocol = normalize(protocolType);
+        String digest = activeDigests.get(protocol);
+        if (digest != null) {
+            Installed installed = byDigest.get(digest);
+            if (installed != null) {
+                return installed.provider;
+            }
+        }
+        AdapterProvider builtin = builtins.get(protocol);
+        if (builtin == null) {
+            throw new AdapterOperationException("没有可用的适配器提供者: " + protocol);
+        }
+        return builtin;
+    }
+
+    public synchronized boolean supports(String protocolType) {
+        String protocol = normalize(protocolType);
+        String digest = activeDigests.get(protocol);
+        return (digest != null && byDigest.containsKey(digest)) || builtins.containsKey(protocol);
+    }
+
+    public synchronized Path root() {
+        return store.root().getParent();
+    }
+
+    private void loadInstalled() throws IOException {
+        try (Stream<Path> files = Files.list(store.root())) {
+            for (Path file : files.filter(path -> path.getFileName().toString().endsWith(".jar")).toList()) {
+                String name = file.getFileName().toString();
+                String digest = name.substring(0, name.length() - 4);
+                try {
+                    StoredArtifact stored = store.find(digest).orElseThrow();
+                    AdapterArtifactManifest manifest = readManifest(file, objectMapper);
+                    ModuleClassLoader loader = ModuleClassLoaderFactory.create(file, SHARED_FRAMEWORK);
+                    try {
+                        AdapterProvider provider = instantiate(loader, manifest);
+                        byDigest.put(digest, new Installed(manifest, stored, loader, provider));
+                    } catch (RuntimeException e) {
+                        closeQuietly(loader);
+                        throw e;
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("忽略无法恢复的适配器制品 {}: {}", file, e.getMessage());
+                }
+            }
+        }
+    }
+
+    private void loadPointers() {
+        if (!Files.isRegularFile(pointerFile)) {
+            return;
+        }
+        try {
+            Map<String, String> loaded = objectMapper.readValue(Files.readAllBytes(pointerFile),
+                    new TypeReference<LinkedHashMap<String, String>>() {
+                    });
+            for (Map.Entry<String, String> entry : loaded.entrySet()) {
+                Installed installed = byDigest.get(entry.getValue());
+                if (installed != null && installed.manifest.protocolType().equals(normalize(entry.getKey()))) {
+                    activeDigests.put(installed.manifest.protocolType(), entry.getValue());
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("读取适配器激活指针失败，将回退到内置实现: {}", e.getMessage());
+            activeDigests.clear();
+        }
+    }
+
+    private void persistPointers() {
+        try {
+            byte[] content = objectMapper.writeValueAsBytes(activeDigests);
+            Path temp = pointerFile.resolveSibling(pointerFile.getFileName() + ".tmp");
+            Files.write(temp, content);
+            try {
+                Files.move(temp, pointerFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, pointerFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            throw new AdapterOperationException("保存适配器激活指针失败", e);
+        }
+    }
+
+    private static AdapterArtifactManifest readManifest(Path jar, ObjectMapper mapper) {
+        try (JarFile archive = new JarFile(jar.toFile())) {
+            JarEntry entry = archive.getJarEntry(MANIFEST_ENTRY);
+            if (entry == null) {
+                throw new IllegalArgumentException("适配器制品缺少 " + MANIFEST_ENTRY);
+            }
+            try (InputStream in = archive.getInputStream(entry)) {
+                return mapper.readValue(in, AdapterArtifactManifest.class);
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("读取适配器制品清单失败: " + e.getMessage(), e);
+        }
+    }
+
+    private static AdapterProvider instantiate(ModuleClassLoader loader, AdapterArtifactManifest manifest) {
+        try {
+            Class<?> type = Class.forName(manifest.providerClass(), true, loader);
+            if (!AdapterProvider.class.isAssignableFrom(type)
+                    || type.isInterface() || Modifier.isAbstract(type.getModifiers())) {
+                throw new IllegalArgumentException("提供者必须实现 AdapterProvider: " + manifest.providerClass());
+            }
+            AdapterProvider provider = (AdapterProvider) type.getConstructor().newInstance();
+            if (!provider.protocolType().equalsIgnoreCase(manifest.protocolType())) {
+                throw new IllegalArgumentException("提供者 protocolType 与清单不一致: "
+                        + provider.protocolType() + " != " + manifest.protocolType());
+            }
+            return provider;
+        } catch (ReflectiveOperationException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new IllegalArgumentException("实例化适配器提供者失败: " + cause, cause);
+        }
+    }
+
+    private AdapterArtifactInfo info(Installed installed) {
+        AdapterArtifactManifest m = installed.manifest;
+        return new AdapterArtifactInfo(m.id(), m.version(), m.protocolType(), m.providerClass(),
+                installed.stored.digest(), installed.stored.size(),
+                installed.stored.digest().equals(activeDigests.get(m.protocolType())));
+    }
+
+    private static String normalize(String protocol) {
+        if (protocol == null || protocol.isBlank()) {
+            throw new AdapterOperationException("协议类型不能为空");
+        }
+        return protocol.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static void closeQuietly(ModuleClassLoader loader) {
+        try {
+            loader.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        for (Installed installed : byDigest.values()) {
+            closeQuietly(installed.loader);
+        }
+        byDigest.clear();
+        activeDigests.clear();
+    }
+
+    private record Installed(AdapterArtifactManifest manifest,
+                             StoredArtifact stored,
+                             ModuleClassLoader loader,
+                             AdapterProvider provider) {
+    }
+}

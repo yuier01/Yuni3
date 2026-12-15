@@ -16,7 +16,7 @@ public final class ModuleGeneration {
     private final ModuleGenerationId id;
     private final ModuleDescriptor descriptor;
     private final ModuleContext context;
-    private final ModuleInstance module;
+    private ModuleInstance module;
     private final Object lifecycleLock = new Object();
 
     private volatile ModuleState state = ModuleState.CREATED;
@@ -190,8 +190,13 @@ public final class ModuleGeneration {
      */
     private Throwable cleanupLocked(Throwable primary) {
         Throwable combined = primary;
+        ModuleInstance toClose = module;
+        module = null;
+        if (toClose == null) {
+            return combined;
+        }
         try {
-            module.close();
+            toClose.close();
         } catch (Throwable error) {
             combined = combine(combined, error);
         }

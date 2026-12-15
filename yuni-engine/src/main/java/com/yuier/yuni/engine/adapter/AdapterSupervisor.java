@@ -7,6 +7,7 @@ import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.engine.bot.ManagedBotModule;
 import com.yuier.yuni.engine.bot.TrackedYuniBot;
 import com.yuier.yuni.engine.event.BotEventIngress;
+import com.yuier.yuni.engine.adapter.artifact.AdapterArtifactRegistry;
 import com.yuier.yuni.runtime.module.ModuleDescriptor;
 import com.yuier.yuni.runtime.module.ModuleGeneration;
 import com.yuier.yuni.runtime.module.ModuleHost;
@@ -41,6 +42,7 @@ public final class AdapterSupervisor {
     private final ModuleHost moduleHost;
     private final BotRegistry botRegistry;
     private final Map<String, AdapterProvider> providers;
+    private final AdapterArtifactRegistry artifactRegistry;
     private final Object eventCallback;
     private final Duration startTimeout;
     private final Duration drainTimeout;
@@ -64,8 +66,31 @@ public final class AdapterSupervisor {
                              Duration startTimeout,
                              Duration drainTimeout,
                              AdapterDesiredStateStore stateStore) {
+        this(moduleHost, botRegistry, providers, null, eventCallback, startTimeout, drainTimeout, stateStore);
+    }
+
+    public AdapterSupervisor(ModuleHost moduleHost,
+                             BotRegistry botRegistry,
+                             AdapterArtifactRegistry artifactRegistry,
+                             Object eventCallback,
+                             Duration startTimeout,
+                             Duration drainTimeout,
+                             AdapterDesiredStateStore stateStore) {
+        this(moduleHost, botRegistry, List.of(), artifactRegistry, eventCallback, startTimeout, drainTimeout,
+                stateStore);
+    }
+
+    private AdapterSupervisor(ModuleHost moduleHost,
+                              BotRegistry botRegistry,
+                              List<AdapterProvider> providers,
+                              AdapterArtifactRegistry artifactRegistry,
+                              Object eventCallback,
+                              Duration startTimeout,
+                              Duration drainTimeout,
+                              AdapterDesiredStateStore stateStore) {
         this.moduleHost = Objects.requireNonNull(moduleHost, "moduleHost");
         this.botRegistry = Objects.requireNonNull(botRegistry, "botRegistry");
+        this.artifactRegistry = artifactRegistry;
         this.eventCallback = eventCallback;
         this.startTimeout = positive(startTimeout, "startTimeout");
         this.drainTimeout = Objects.requireNonNull(drainTimeout, "drainTimeout");
@@ -431,8 +456,22 @@ public final class AdapterSupervisor {
     }
 
     public boolean supports(String protocolType) {
-        return protocolType != null
-                && providers.containsKey(protocolType.trim().toLowerCase(java.util.Locale.ROOT));
+        if (protocolType == null) {
+            return false;
+        }
+        return artifactRegistry != null
+                ? artifactRegistry.supports(protocolType)
+                : providers.containsKey(protocolType.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /**
+     * 制品卸载前的占用检查：协议下存在未停止实例时视为仍在使用。
+     */
+    public synchronized boolean hasLiveInstances(String protocolType) {
+        return instances.values().stream().anyMatch(managed ->
+                managed.spec.protocolType().equalsIgnoreCase(protocolType)
+                        && managed.generation.state() != ModuleState.STOPPED
+                        && managed.generation.state() != ModuleState.FAILED);
     }
 
     private void persistOrRollback(ManagedInstance managed, boolean previousEnabled) {
@@ -549,7 +588,9 @@ public final class AdapterSupervisor {
     }
 
     private AdapterProvider providerFor(String protocolType) {
-        AdapterProvider provider = providers.get(protocolType);
+        AdapterProvider provider = artifactRegistry != null
+                ? (artifactRegistry.supports(protocolType) ? artifactRegistry.resolve(protocolType) : null)
+                : providers.get(protocolType);
         if (provider == null) {
             throw new AdapterOperationException("不支持的适配器协议: " + protocolType);
         }

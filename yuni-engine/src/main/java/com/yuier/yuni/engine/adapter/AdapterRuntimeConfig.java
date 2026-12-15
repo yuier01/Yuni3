@@ -5,6 +5,7 @@ import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.engine.event.EventBridge;
 import com.yuier.yuni.engine.event.BotEventIngress;
+import com.yuier.yuni.engine.adapter.artifact.AdapterArtifactRegistry;
 import com.yuier.yuni.runtime.module.ModuleHost;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,6 +14,7 @@ import org.springframework.context.annotation.Configuration;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.io.IOException;
 
 /**
  * 适配器编排器的容器装配点。编排器本身不依赖 Spring。
@@ -38,13 +40,23 @@ public class AdapterRuntimeConfig {
                 Duration.ofMillis(dedupeWindowMs), dedupeCapacity);
     }
 
+    @Bean(destroyMethod = "close")
+    public AdapterArtifactRegistry adapterArtifactRegistry(
+            ObjectMapper objectMapper,
+            ObjectProvider<AdapterProvider> builtinProviders,
+            @Value("${yuni.adapter.artifact-directory:data/adapter-artifacts}") String artifactDirectory)
+            throws IOException {
+        return new AdapterArtifactRegistry(Path.of(artifactDirectory), objectMapper,
+                builtinProviders.orderedStream().toList());
+    }
+
     @Bean(destroyMethod = "shutdown")
     public AdapterSupervisor adapterSupervisor(ModuleHost moduleHost,
                                                BotRegistry botRegistry,
-                                               ObjectProvider<AdapterProvider> providers,
+                                               AdapterArtifactRegistry artifactRegistry,
                                                BotEventIngress eventIngress,
                                                AdapterDesiredStateStore stateStore) {
-        return new AdapterSupervisor(moduleHost, botRegistry, providers.orderedStream().toList(), eventIngress,
+        return new AdapterSupervisor(moduleHost, botRegistry, artifactRegistry, eventIngress,
                 Duration.ofSeconds(15), Duration.ofSeconds(2), stateStore);
     }
 }
