@@ -3,6 +3,7 @@ package com.yuier.yuni.engine.bot;
 import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.runtime.module.ModuleInstance;
+import com.yuier.yuni.engine.adapter.DefaultAdapterInstanceContext;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -25,11 +26,18 @@ public final class ManagedBotModule implements ModuleInstance {
     private final YuniBot bot;
     private final Object eventCallback;
     private final Duration startTimeout;
+    private final DefaultAdapterInstanceContext instanceContext;
 
     public ManagedBotModule(YuniBot bot, Object eventCallback, Duration startTimeout) {
+        this(bot, eventCallback, startTimeout, null);
+    }
+
+    public ManagedBotModule(YuniBot bot, Object eventCallback, Duration startTimeout,
+                            DefaultAdapterInstanceContext instanceContext) {
         this.bot = Objects.requireNonNull(bot, "bot");
         this.eventCallback = eventCallback;
         this.startTimeout = Objects.requireNonNull(startTimeout, "startTimeout");
+        this.instanceContext = instanceContext;
         if (startTimeout.isZero() || startTimeout.isNegative()) {
             throw new IllegalArgumentException("startTimeout must be positive");
         }
@@ -65,10 +73,10 @@ public final class ManagedBotModule implements ModuleInstance {
     @Override
     public void close() throws Exception {
         CompletableFuture<Void> stopping = bot.disconnect();
-        if (stopping == null) {
-            return;
-        }
         try {
+            if (stopping == null) {
+                return;
+            }
             stopping.get(CLOSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             stopping.cancel(true);
@@ -78,6 +86,10 @@ public final class ManagedBotModule implements ModuleInstance {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("等待适配器断开时被中断", e);
+        } finally {
+            if (instanceContext != null) {
+                instanceContext.close();
+            }
         }
     }
 

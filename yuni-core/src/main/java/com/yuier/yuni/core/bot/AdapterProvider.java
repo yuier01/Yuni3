@@ -27,6 +27,15 @@ public interface AdapterProvider extends AutoCloseable {
     YuniBot createBot(BotKey botKey, Map<String, Object> configuration);
 
     /**
+     * 新式实例创建入口：提供者可在创建期间登记实例级资源。
+     * 默认委托旧方法，兼容尚未迁移的提供者。
+     */
+    default YuniBot createBot(BotKey botKey, Map<String, Object> configuration,
+                              AdapterInstanceContext instanceContext) {
+        return createBot(botKey, configuration);
+    }
+
+    /**
      * 卸载该实现版本时释放提供者自身持有的资源；默认无资源。
      */
     @Override

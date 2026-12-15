@@ -572,21 +572,25 @@ public final class AdapterSupervisor {
 
     private Candidate prepare(AdapterProvider provider, AdapterInstanceSpec spec, AdapterEventGate gate) {
         YuniBot bot;
+        DefaultAdapterInstanceContext instanceContext = new DefaultAdapterInstanceContext(spec.botKey());
         try {
-            bot = provider.createBot(spec.botKey(), spec.configuration());
+            bot = provider.createBot(spec.botKey(), spec.configuration(), instanceContext);
         } catch (RuntimeException error) {
+            instanceContext.close();
             throw wrap("创建适配器 Bot 失败: " + spec.instanceId(), error);
         }
         if (bot == null) {
+            instanceContext.close();
             throw new AdapterOperationException("适配器提供者返回了 null: " + spec.instanceId());
         }
         ModuleGeneration generation;
         AdapterEventGate.Route eventRoute = gate.newRoute();
         try {
-            ManagedBotModule module = new ManagedBotModule(bot, eventRoute.callback(), startTimeout);
+            ManagedBotModule module = new ManagedBotModule(bot, eventRoute.callback(), startTimeout, instanceContext);
             generation = moduleHost.create(
                     new ModuleDescriptor("adapter:" + spec.protocolType(), "configured"), ignored -> module);
         } catch (RuntimeException error) {
+            instanceContext.close();
             throw wrap("创建适配器代际失败: " + spec.instanceId(), error);
         }
         return new Candidate(new TrackedYuniBot(bot, generation.context().work()), generation, eventRoute);
