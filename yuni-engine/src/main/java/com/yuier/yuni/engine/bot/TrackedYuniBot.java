@@ -8,6 +8,8 @@ import com.yuier.yuni.core.bot.BotUserInfo;
 import com.yuier.yuni.core.bot.MessageSentResult;
 import com.yuier.yuni.core.bot.MessageTarget;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.bot.MessageSendCapability;
+import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.model.message.MessageChain;
 import com.yuier.yuni.runtime.module.WorkTracker;
 
@@ -23,7 +25,7 @@ import java.util.concurrent.CompletableFuture;
  * 同时旧代际的 {@link WorkTracker} 能观察到它们尚未结束。连接和断开等生命周期
  * 操作不属于业务在途调用，不参与计数。</p>
  */
-public final class TrackedYuniBot implements YuniBot {
+public final class TrackedYuniBot implements YuniBot, MessageSendCapability, GroupQueryCapability {
 
     private final YuniBot delegate;
     private final WorkTracker workTracker;
