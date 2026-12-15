@@ -4,7 +4,6 @@ import { useRoute } from 'vue-router'
 const route = useRoute()
 const tabs = [
   { key: 'installed', label: '已安装插件', to: '/plugins/installed' },
-  { key: 'market', label: '插件市场', to: '/plugins/market' },
 ]
 function isActive(tab) { return route.path.startsWith(tab.to) }
 </script>

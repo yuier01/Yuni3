@@ -13,7 +13,7 @@ const routes = [
         redirect: '/plugins/installed',
         children: [
           { path: 'installed', name: 'plugins-installed', component: () => import('../views/plugins/InstalledPlugins.vue'), meta: { title: '已安装插件' } },
-          { path: 'market', name: 'plugins-market', component: () => import('../views/plugins/PluginMarket.vue'), meta: { title: '插件市场' } },
+          { path: 'market', redirect: '/plugins/installed' },
         ],
       },
       { path: 'groups', name: 'groups', component: () => import('../views/Groups.vue'), meta: { title: '群组管理' } },
