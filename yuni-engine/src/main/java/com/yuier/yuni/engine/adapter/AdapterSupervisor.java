@@ -272,15 +272,21 @@ public final class AdapterSupervisor {
             eventGate.deactivate(managed.eventRoute);
             if (managed.enabled) {
                 managed.enabled = false;
-                persistSnapshot();
+                persistOrRollback(managed, true);
             }
             return status(managed);
+        }
+        managed.enabled = false;
+        try {
+            persistSnapshot();
+        } catch (RuntimeException persistError) {
+            managed.enabled = true;
+            throw persistError;
         }
         if (managed.bot != null) {
             eventGate.deactivate(managed.eventRoute);
             managed.registration.unbind(managed.bot);
         }
-        managed.enabled = false;
         RuntimeException stopFailure = null;
         try {
             managed.generation.stop(drainTimeout);
@@ -290,14 +296,6 @@ public final class AdapterSupervisor {
             managed.bot = null;
             managed.lastError = error.getMessage();
             stopFailure = error;
-        }
-        try {
-            persistSnapshot();
-        } catch (RuntimeException persistError) {
-            if (stopFailure != null) {
-                persistError.addSuppressed(stopFailure);
-            }
-            throw persistError;
         }
         if (stopFailure != null) {
             throw wrap("停止适配器实例失败: " + instanceId, stopFailure);
@@ -311,6 +309,12 @@ public final class AdapterSupervisor {
     public synchronized void delete(String instanceId) {
         ManagedInstance managed = require(instanceId);
         instances.remove(instanceId);
+        try {
+            persistSnapshot();
+        } catch (RuntimeException persistError) {
+            instances.put(instanceId, managed);
+            throw persistError;
+        }
         if (managed.bot != null) {
             eventGate.deactivate(managed.eventRoute);
             managed.registration.unbind(managed.bot);
@@ -322,15 +326,6 @@ public final class AdapterSupervisor {
             failure = error;
         } finally {
             botRegistry.remove(managed.registration);
-        }
-        try {
-            persistSnapshot();
-        } catch (RuntimeException persistError) {
-            if (failure == null) {
-                failure = persistError;
-            } else {
-                failure.addSuppressed(persistError);
-            }
         }
         log.info("适配器实例已删除: {}", instanceId);
         if (failure != null) {

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -332,6 +333,36 @@ class AdapterSupervisorTest {
         fixture.supervisor.shutdown();
     }
 
+    @Test
+    void persistenceFailureDuringStopOrDeleteLeavesTheRunningInstanceUntouched() {
+        InMemoryStateStore store = new InMemoryStateStore();
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider, Duration.ofMillis(100), store);
+        fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
+        YuniBot bot = provider.created.get(0);
+        BotHandle handle = fixture.registry.get(BotKey.of("fake", "10001"));
+
+        store.failNextSave = true;
+        assertThrows(AdapterOperationException.class, () -> fixture.supervisor.stop("first"));
+        AdapterStatus afterStopFailure = fixture.supervisor.statusOf("first");
+        assertEquals(ModuleState.ACTIVE, afterStopFailure.state());
+        assertTrue(afterStopFailure.enabled());
+        assertEquals(BotStatus.ONLINE, handle.getStatus());
+        verify(bot, never()).disconnect();
+
+        store.failNextSave = true;
+        assertThrows(AdapterOperationException.class, () -> fixture.supervisor.delete("first"));
+        assertEquals(1, fixture.supervisor.list().size());
+        assertTrue(fixture.registry.find(BotKey.of("fake", "10001")).isPresent());
+        assertEquals(BotStatus.ONLINE, handle.getStatus());
+        verify(bot, never()).disconnect();
+
+        assertEquals(ModuleState.STOPPED, fixture.supervisor.stop("first").state());
+        assertFalse(fixture.supervisor.statusOf("first").enabled());
+        verify(bot).disconnect();
+        fixture.supervisor.shutdown();
+    }
+
     private static AdapterInstanceSpec spec(String id, String botId, Map<String, Object> config) {
         return new AdapterInstanceSpec(id, "fake", BotKey.of("fake", botId), config);
     }
@@ -411,6 +442,7 @@ class AdapterSupervisorTest {
 
         private boolean initialized;
         private List<AdapterDesiredState> states = List.of();
+        private boolean failNextSave;
 
         @Override
         public Optional<List<AdapterDesiredState>> load() {
@@ -419,6 +451,10 @@ class AdapterSupervisorTest {
 
         @Override
         public void save(List<AdapterDesiredState> states) {
+            if (failNextSave) {
+                failNextSave = false;
+                throw new java.io.UncheckedIOException(new IOException("simulated save failure"));
+            }
             this.states = List.copyOf(states);
             this.initialized = true;
         }
