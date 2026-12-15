@@ -12,6 +12,7 @@ import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpTransport;
 import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.AdapterHostServices;
 import com.yuier.yuni.core.bot.AdapterHttpGateway;
+import com.yuier.yuni.core.bot.SecretRefResolver;
 import com.yuier.yuni.core.util.PolymorphicRegistrationProcessor;
 import com.yuier.yuni.adapter.onebot.model.*;
 import com.yuier.yuni.core.bot.BotKey;
@@ -34,6 +35,7 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
     private final OneBotHttpEndpointRegistry endpoints;
     private final Function<String, String> environmentResolver;
     private volatile AdapterHttpGateway hostGateway;
+    private volatile SecretRefResolver secretResolver;
 
     /**
      * 外部制品无 Spring 实例化入口。HTTP 入站路由在 attach 时从宿主取得。
@@ -60,6 +62,7 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
     @Override
     public void attach(AdapterHostServices host) {
         this.hostGateway = host.service(AdapterHttpGateway.class);
+        this.secretResolver = host.service(SecretRefResolver.class);
     }
 
     public OneBotHttpAdapterProvider(ObjectMapper objectMapper,
@@ -96,10 +99,17 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
         }
         String token = config.token();
         if (config.tokenRef() != null) {
-            String variable = config.tokenRef().substring(4);
-            token = environmentResolver.apply(variable);
-            if (token == null || token.isBlank()) {
-                throw new IllegalArgumentException("token_ref 指向的环境变量未设置或为空: " + variable);
+            SecretRefResolver resolver = this.secretResolver;
+            if (resolver != null) {
+                token = resolver.resolve(config.tokenRef());
+            } else if (config.tokenRef().startsWith("env:")) {
+                String variable = config.tokenRef().substring(4);
+                token = environmentResolver.apply(variable);
+                if (token == null || token.isBlank()) {
+                    throw new IllegalArgumentException("token_ref 指向的环境变量未设置或为空: " + variable);
+                }
+            } else {
+                throw new IllegalArgumentException("宿主未提供密钥解析器，且引用不是 env: 形式");
             }
         }
         OneBotProperties properties = new OneBotProperties();

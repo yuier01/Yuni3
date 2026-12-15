@@ -15,6 +15,8 @@ import com.yuier.yuni.adapter.onebot.model.OneBotEvent;
 import com.yuier.yuni.adapter.onebot.model.RequestEvent;
 import com.yuier.yuni.adapter.onebot.transport.ws.OneBotWsTransport;
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.AdapterHostServices;
+import com.yuier.yuni.core.bot.SecretRefResolver;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
@@ -38,6 +40,12 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
     private final WsClientFactory wsClientFactory;
     private final Function<String, String> environmentResolver;
     private final boolean ownsWsClientFactory;
+    private volatile SecretRefResolver secretResolver;
+
+    @Override
+    public void attach(AdapterHostServices host) {
+        this.secretResolver = host == null ? null : host.service(SecretRefResolver.class);
+    }
 
     /**
      * 外部制品实例化入口：提供者自行装配独立 ObjectMapper、OneBot 多态类型和
@@ -119,6 +127,13 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
     private String resolveToken(OneBotWsConfig config) {
         if (config.tokenRef() == null) {
             return config.token();
+        }
+        SecretRefResolver resolver = this.secretResolver;
+        if (resolver != null) {
+            return resolver.resolve(config.tokenRef());
+        }
+        if (!config.tokenRef().startsWith("env:")) {
+            throw new IllegalArgumentException("宿主未提供密钥解析器，且引用不是 env: 形式");
         }
         String variable = config.tokenRef().substring(4);
         String value = environmentResolver.apply(variable);

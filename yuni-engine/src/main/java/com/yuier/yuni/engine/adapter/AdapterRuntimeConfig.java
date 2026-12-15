@@ -5,6 +5,7 @@ import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.BotAvailabilityListener;
 import com.yuier.yuni.core.bot.AdapterHostServices;
 import com.yuier.yuni.core.bot.AdapterHttpGateway;
+import com.yuier.yuni.core.bot.SecretRefResolver;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.engine.event.EventBridge;
@@ -76,7 +77,8 @@ public class AdapterRuntimeConfig {
         return new SimpleAdapterHostServices()
                 .register(ObjectMapper.class, objectMapper)
                 .register(JsonCodec.class, jsonCodec)
-                .register(AdapterHttpGateway.class, httpGateway);
+                .register(AdapterHttpGateway.class, httpGateway)
+                .register(SecretRefResolver.class, new DefaultSecretRefResolver());
     }
 
     @Bean(destroyMethod = "shutdown")
