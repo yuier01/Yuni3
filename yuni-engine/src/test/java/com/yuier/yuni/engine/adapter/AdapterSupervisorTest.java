@@ -1,0 +1,235 @@
+package com.yuier.yuni.engine.adapter;
+
+import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.BotHandle;
+import com.yuier.yuni.core.bot.BotKey;
+import com.yuier.yuni.core.bot.BotRegistry;
+import com.yuier.yuni.core.bot.BotStatus;
+import com.yuier.yuni.core.bot.BotUnavailableException;
+import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.runtime.module.ModuleGenerationId;
+import com.yuier.yuni.runtime.module.ModuleHost;
+import com.yuier.yuni.runtime.module.ModuleState;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class AdapterSupervisorTest {
+
+    @Test
+    void managesMultipleActiveInstancesAndRestartsThemWithNewGenerations() {
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider);
+        AdapterInstanceSpec first = spec("first", "10001", Map.of("config", "a"));
+        AdapterInstanceSpec second = spec("second", "10002", Map.of("config", "b"));
+
+        AdapterStatus firstStatus = fixture.supervisor.add(first);
+        AdapterStatus secondStatus = fixture.supervisor.add(second);
+        assertEquals(ModuleState.ACTIVE, firstStatus.state());
+        assertEquals(ModuleState.ACTIVE, secondStatus.state());
+        assertEquals(2, fixture.supervisor.list().size());
+        BotHandle firstHandle = fixture.registry.get(BotKey.of("fake", "10001"));
+        BotHandle secondHandle = fixture.registry.get(BotKey.of("fake", "10002"));
+        assertEquals(BotStatus.ONLINE, firstHandle.getStatus());
+        assertEquals(BotStatus.ONLINE, secondHandle.getStatus());
+        YuniBot firstBot = provider.created.get(0);
+        verify(firstBot).setEventCallback(fixture.callback);
+        firstHandle.getGroupList();
+        verify(firstBot).getGroupList();
+
+        AdapterStatus stopped = fixture.supervisor.stop("first");
+        assertEquals(ModuleState.STOPPED, stopped.state());
+        assertEquals(BotStatus.OFFLINE, firstHandle.getStatus());
+        assertThrows(BotUnavailableException.class, firstHandle::getGroupList);
+        assertEquals(BotStatus.ONLINE, secondHandle.getStatus());
+        verify(firstBot).disconnect();
+        assertEquals(ModuleState.STOPPED,
+                fixture.host.generations().stream().filter(g -> g.id().equals(firstStatus.generationId()))
+                        .findFirst().orElseThrow().state());
+
+        AdapterStatus restarted = fixture.supervisor.start("first");
+        assertEquals(ModuleState.ACTIVE, restarted.state());
+        assertEquals(firstStatus.revision(), restarted.revision());
+        assertNotEquals(firstStatus.generationId(), restarted.generationId());
+        assertEquals(BotStatus.ONLINE, firstHandle.getStatus());
+        assertEquals(3, provider.created.size(), "重启用的是新的 Bot 实例");
+        assertEquals(2, fixture.supervisor.list().size());
+        assertSame(fixture.registry.get(BotKey.of("fake", "10001")), firstHandle, "稳定句柄不随重启改变");
+        fixture.supervisor.shutdown();
+        assertTrue(fixture.registry.list().isEmpty());
+    }
+
+    @Test
+    void successfulUpdateActivatesCandidateBeforeStoppingTheOldGeneration() {
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider);
+        AdapterStatus before = fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
+        YuniBot oldBot = provider.created.get(0);
+
+        AdapterStatus after = fixture.supervisor.updateConfiguration("first", Map.of("value", 2));
+
+        assertEquals(ModuleState.ACTIVE, after.state());
+        assertEquals(before.revision() + 1, after.revision());
+        assertNotEquals(before.generationId(), after.generationId());
+        assertEquals(2, provider.created.size());
+        YuniBot newBot = provider.created.get(1);
+        assertEquals(Map.of("value", 2), provider.configurations.get(1));
+        verify(newBot).setEventCallback(fixture.callback);
+        verify(oldBot).disconnect();
+        BotHandle handle = fixture.registry.get(BotKey.of("fake", "10001"));
+        assertEquals(BotStatus.ONLINE, handle.getStatus());
+        handle.getGroupList();
+        verify(newBot).getGroupList();
+        verify(oldBot, never()).getGroupList();
+        assertEquals(ModuleState.STOPPED, generation(fixture, before.generationId()).state());
+        assertEquals(ModuleState.ACTIVE, generation(fixture, after.generationId()).state());
+        fixture.supervisor.shutdown();
+    }
+
+    @Test
+    void failedUpdateCandidateLeavesTheActiveGenerationUntouched() {
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider);
+        AdapterStatus before = fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
+        YuniBot oldBot = provider.created.get(0);
+        YuniBot failingCandidate = provider.botReturning(BotStatus.ERROR);
+        provider.scripted.add(failingCandidate);
+
+        assertThrows(AdapterOperationException.class,
+                () -> fixture.supervisor.updateConfiguration("first", Map.of("value", 2)));
+
+        AdapterStatus afterFailure = fixture.supervisor.statusOf("first");
+        assertEquals(ModuleState.ACTIVE, afterFailure.state());
+        assertEquals(before.revision(), afterFailure.revision());
+        assertEquals(before.generationId(), afterFailure.generationId());
+        fixture.registry.get(BotKey.of("fake", "10001")).getGroupList();
+        verify(oldBot).getGroupList();
+        verify(failingCandidate, never()).getGroupList();
+        verify(oldBot, never()).disconnect();
+        verify(failingCandidate).disconnect();
+        assertEquals(ModuleState.FAILED, generation(fixture, fixture.host.generations().stream()
+                .filter(g -> !g.id().equals(before.generationId())).findFirst().orElseThrow().id()).state());
+
+        AdapterStatus afterSuccess = fixture.supervisor.updateConfiguration("first", Map.of("value", 3));
+        assertEquals(ModuleState.ACTIVE, afterSuccess.state());
+        assertEquals(before.revision() + 1, afterSuccess.revision());
+        verify(oldBot).disconnect();
+        fixture.supervisor.shutdown();
+    }
+
+    @Test
+    void failedNewInstanceIsObservableAndCanBeRetriedWithTheSameStableHandle() {
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider);
+        provider.scripted.add(provider.botReturning(BotStatus.ERROR));
+        AdapterInstanceSpec spec = spec("first", "10001", Map.of());
+
+        assertThrows(AdapterOperationException.class, () -> fixture.supervisor.add(spec));
+
+        AdapterStatus failed = fixture.supervisor.statusOf("first");
+        assertEquals(ModuleState.FAILED, failed.state());
+        assertNotNull(failed.lastError());
+        BotHandle handle = fixture.registry.get(BotKey.of("fake", "10001"));
+        assertEquals(BotStatus.OFFLINE, handle.getStatus());
+        assertThrows(BotUnavailableException.class, handle::getGroupList);
+
+        AdapterStatus restarted = fixture.supervisor.start("first");
+        assertEquals(ModuleState.ACTIVE, restarted.state());
+        assertNotNull(failed.generationId());
+        assertNotEquals(failed.generationId(), restarted.generationId());
+        assertEquals(BotStatus.ONLINE, handle.getStatus());
+        assertSame(handle, fixture.registry.get(BotKey.of("fake", "10001")));
+        fixture.supervisor.shutdown();
+    }
+
+    @Test
+    void rejectsDuplicateInstanceOrBotKeyAndSupportsDeletion() {
+        FakeProvider provider = new FakeProvider();
+        Fixture fixture = new Fixture(provider);
+        AdapterInstanceSpec first = spec("first", "10001", Map.of());
+        fixture.supervisor.add(first);
+
+        assertThrows(AdapterOperationException.class, () -> fixture.supervisor.add(first));
+        assertThrows(AdapterOperationException.class,
+                () -> fixture.supervisor.add(spec("second", "10001", Map.of())));
+        assertThrows(AdapterOperationException.class,
+                () -> new Fixture(provider).supervisor.add(new AdapterInstanceSpec(
+                        "unknown", "other", BotKey.of("other", "1"), Map.of())));
+
+        BotHandle handle = fixture.registry.get(first.botKey());
+        fixture.supervisor.delete("first");
+
+        assertTrue(fixture.supervisor.list().isEmpty());
+        assertTrue(fixture.registry.find(first.botKey()).isEmpty());
+        assertThrows(BotUnavailableException.class, handle::getGroupList);
+        assertThrows(AdapterOperationException.class, () -> fixture.supervisor.statusOf("first"));
+        verify(provider.created.get(0)).disconnect();
+    }
+
+    private static AdapterInstanceSpec spec(String id, String botId, Map<String, Object> config) {
+        return new AdapterInstanceSpec(id, "fake", BotKey.of("fake", botId), config);
+    }
+
+    private static com.yuier.yuni.runtime.module.ModuleGeneration generation(Fixture fixture, ModuleGenerationId id) {
+        return fixture.host.generations().stream().filter(g -> g.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    private static final class Fixture {
+
+        private final ModuleHost host = new ModuleHost();
+        private final BotRegistry registry = new BotRegistry();
+        private final Object callback = new Object();
+        private final AdapterSupervisor supervisor;
+
+        private Fixture(FakeProvider provider) {
+            supervisor = new AdapterSupervisor(host, registry, List.of(provider), callback,
+                    Duration.ofMillis(500), Duration.ofMillis(100));
+        }
+
+    }
+
+    private static final class FakeProvider implements AdapterProvider {
+
+        private final List<YuniBot> created = new ArrayList<>();
+        private final List<Map<String, Object>> configurations = new ArrayList<>();
+        private final Deque<YuniBot> scripted = new ArrayDeque<>();
+
+        @Override
+        public String protocolType() {
+            return "fake";
+        }
+
+        @Override
+        public YuniBot createBot(BotKey botKey, Map<String, Object> configuration) {
+            configurations.add(configuration);
+            YuniBot bot = scripted.isEmpty() ? botReturning(BotStatus.ONLINE) : scripted.removeFirst();
+            created.add(bot);
+            return bot;
+        }
+
+        private YuniBot botReturning(BotStatus status) {
+            YuniBot bot = mock(YuniBot.class);
+            when(bot.getStatus()).thenReturn(status);
+            when(bot.connect()).thenReturn(CompletableFuture.completedFuture(null));
+            when(bot.disconnect()).thenReturn(CompletableFuture.completedFuture(null));
+            return bot;
+        }
+    }
+}

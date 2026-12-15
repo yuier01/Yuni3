@@ -3,10 +3,12 @@ package com.yuier.yuni.adapter.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.adapter.onebot.OneBotBot;
 import com.yuier.yuni.adapter.onebot.OneBotProtocolHandler;
+import com.yuier.yuni.adapter.onebot.managed.OneBotWsAdapterProvider;
 import com.yuier.yuni.adapter.onebot.transport.OneBotTransport;
 import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpTransport;
 import com.yuier.yuni.adapter.onebot.transport.ws.OneBotWsTransport;
 import com.yuier.yuni.core.bot.JsonCodec;
+import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.YuniBotFactory;
 import com.yuier.yuni.runtime.transport.ws.WsClientFactory;
@@ -51,6 +53,15 @@ public class OneBotAdapterAutoConfiguration {
     @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
     public WsClientFactory oneBotWsClientFactory() {
         return new WsClientFactory();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
+    public AdapterProvider oneBotWsAdapterProvider(ObjectMapper objectMapper,
+                                                    OneBotProtocolHandler protocolHandler,
+                                                    JsonCodec jsonCodec,
+                                                    WsClientFactory wsClientFactory) {
+        return new OneBotWsAdapterProvider(objectMapper, protocolHandler, jsonCodec, wsClientFactory);
     }
 
     /**

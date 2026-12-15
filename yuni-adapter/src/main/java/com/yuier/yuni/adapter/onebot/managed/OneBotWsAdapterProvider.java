@@ -1,0 +1,79 @@
+package com.yuier.yuni.adapter.onebot.managed;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yuier.yuni.adapter.config.OneBotProperties;
+import com.yuier.yuni.adapter.onebot.OneBotBot;
+import com.yuier.yuni.adapter.onebot.OneBotProtocolHandler;
+import com.yuier.yuni.adapter.onebot.transport.ws.OneBotWsTransport;
+import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.BotKey;
+import com.yuier.yuni.core.bot.JsonCodec;
+import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.runtime.transport.ws.WsClientFactory;
+
+import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.Objects;
+
+/**
+ * 按实例配置创建 OneBot WS Bot。每次调用都有独立的属性对象、传输对象和 Bot，
+ * 仅共享宿主拥有的 WebSocket 客户端工厂。
+ */
+public final class OneBotWsAdapterProvider implements AdapterProvider {
+
+    private final ObjectMapper objectMapper;
+    private final OneBotProtocolHandler protocolHandler;
+    private final JsonCodec jsonCodec;
+    private final WsClientFactory wsClientFactory;
+
+    public OneBotWsAdapterProvider(ObjectMapper objectMapper,
+                                   OneBotProtocolHandler protocolHandler,
+                                   JsonCodec jsonCodec,
+                                   WsClientFactory wsClientFactory) {
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+        this.protocolHandler = Objects.requireNonNull(protocolHandler, "protocolHandler");
+        this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec");
+        this.wsClientFactory = Objects.requireNonNull(wsClientFactory, "wsClientFactory");
+    }
+
+    @Override
+    public String protocolType() {
+        return "onebot";
+    }
+
+    @Override
+    public YuniBot createBot(BotKey botKey, Map<String, Object> configuration) {
+        Objects.requireNonNull(botKey, "botKey");
+        OneBotWsConfig config;
+        try {
+            config = objectMapper.convertValue(configuration, OneBotWsConfig.class);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("OneBot WS 实例配置无效: " + e.getMessage(), e);
+        }
+        OneBotProperties properties = new OneBotProperties();
+        properties.setMode("ws");
+        properties.setToken(config.token());
+        properties.getWs().setUrl(config.url());
+        properties.getWs().setHeartbeatInterval(config.heartbeatInterval());
+        properties.getWs().setTimeout(config.timeout());
+        properties.getWs().setReconnectWaitSeconds(config.reconnectWaitSeconds());
+        OneBotWsTransport transport = new OneBotWsTransport(properties, jsonCodec, wsClientFactory);
+        return new OneBotBot(properties, protocolHandler, transport, jsonCodec, botKey.botId());
+    }
+
+    /**
+     * 把现有启动属性投影为实例配置，供从全局配置引导首个实例的过渡路径使用。
+     */
+    public static Map<String, Object> configurationFrom(OneBotProperties source) {
+        Objects.requireNonNull(source, "source");
+        Map<String, Object> configuration = new LinkedHashMap<>();
+        configuration.put("url", source.getWsUrl());
+        if (source.getToken() != null && !source.getToken().isBlank()) {
+            configuration.put("token", source.getToken());
+        }
+        configuration.put("heartbeatInterval", source.getWsHeartbeatInterval());
+        configuration.put("timeout", source.getWsTimeout());
+        configuration.put("reconnectWaitSeconds", source.getWsReconnectWaitSeconds());
+        return configuration;
+    }
+}

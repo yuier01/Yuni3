@@ -1,0 +1,22 @@
+package com.yuier.yuni.core.bot;
+
+import java.util.Map;
+
+/**
+ * 适配器编排器创建某个协议 Bot 实例的入口。
+ *
+ * <p>提供者按实例配置创建独立对象，不把自己或 Bot 注册到全局静态表。
+ * 配置由提供者解释和校验；宿主只保存不透明配置并固定到代际。</p>
+ */
+public interface AdapterProvider {
+
+    /**
+     * 支持的协议标识，例如 onebot。
+     */
+    String protocolType();
+
+    /**
+     * 创建尚未连接的 Bot 实例。连接和断开的生命周期由编排器通过模块宿主驱动。
+     */
+    YuniBot createBot(BotKey botKey, Map<String, Object> configuration);
+}

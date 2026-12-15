@@ -1,0 +1,27 @@
+package com.yuier.yuni.engine.adapter;
+
+import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.BotRegistry;
+import com.yuier.yuni.engine.event.EventBridge;
+import com.yuier.yuni.runtime.module.ModuleHost;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.time.Duration;
+
+/**
+ * 适配器编排器的容器装配点。编排器本身不依赖 Spring。
+ */
+@Configuration
+public class AdapterRuntimeConfig {
+
+    @Bean(destroyMethod = "shutdown")
+    public AdapterSupervisor adapterSupervisor(ModuleHost moduleHost,
+                                               BotRegistry botRegistry,
+                                               ObjectProvider<AdapterProvider> providers,
+                                               EventBridge eventBridge) {
+        return new AdapterSupervisor(moduleHost, botRegistry, providers.orderedStream().toList(), eventBridge,
+                Duration.ofSeconds(15), Duration.ofSeconds(2));
+    }
+}

@@ -1,11 +1,17 @@
 package com.yuier.yuni.engine.manager.init;
 
+import com.yuier.yuni.adapter.config.OneBotProperties;
+import com.yuier.yuni.adapter.onebot.managed.OneBotWsAdapterProvider;
 import com.yuier.yuni.core.bot.BotHandle;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.YuniBotFactory;
 import com.yuier.yuni.engine.bot.ManagedBotModule;
+import com.yuier.yuni.engine.adapter.AdapterInstanceSpec;
+import com.yuier.yuni.engine.adapter.AdapterOperationException;
+import com.yuier.yuni.engine.adapter.AdapterStatus;
+import com.yuier.yuni.engine.adapter.AdapterSupervisor;
 import com.yuier.yuni.engine.event.EventBridge;
 import com.yuier.yuni.runtime.module.ModuleDescriptor;
 import com.yuier.yuni.runtime.module.ModuleGeneration;
@@ -18,6 +24,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.stereotype.Component;
@@ -42,6 +49,8 @@ public class BotManager {
 
     @Value("${yuni.protocol.type:}")
     private String protocolType;
+    @Value("${bot.qq:0}")
+    private String botId;
 
     @Autowired
     private List<YuniBotFactory> botFactories;
@@ -53,6 +62,10 @@ public class BotManager {
     private BotRegistry botRegistry;
     @Autowired
     private ModuleHost moduleHost;
+    @Autowired
+    private AdapterSupervisor adapterSupervisor;
+    @Autowired
+    private ObjectProvider<OneBotProperties> oneBotPropertiesProvider;
 
     @Getter
     private BotHandle bot;
@@ -78,6 +91,15 @@ public class BotManager {
         }
         if (protocolType == null || protocolType.isBlank()) {
             log.warn("未配置 yuni.protocol.type，跳过 bot 连接初始化");
+            return;
+        }
+        OneBotProperties oneBotProperties = oneBotPropertiesProvider != null
+                ? oneBotPropertiesProvider.getIfAvailable() : null;
+        if (oneBotProperties != null
+                && "ws".equalsIgnoreCase(oneBotProperties.getMode())
+                && adapterSupervisor != null
+                && adapterSupervisor.supports("onebot")) {
+            startManagedOneBotWs(oneBotProperties);
             return;
         }
 
@@ -112,6 +134,26 @@ public class BotManager {
         }
 
         // 容器和业务只拿到稳定句柄，不持有可被替换的适配器代际对象
+        DefaultSingletonBeanRegistry registry =
+                (DefaultSingletonBeanRegistry) applicationContext.getBeanFactory();
+        registry.registerSingleton("yuniBot", bot);
+    }
+
+    /**
+     * WS 模式下首个实例也走适配器编排器，之后的管理操作可以看到并修改同一个实例。
+     */
+    private void startManagedOneBotWs(OneBotProperties properties) {
+        AdapterInstanceSpec spec = new AdapterInstanceSpec(
+                "onebot-default", "onebot", BotKey.of("onebot", botId),
+                OneBotWsAdapterProvider.configurationFrom(properties));
+        try {
+            AdapterStatus status = adapterSupervisor.add(spec);
+            log.info("Bot [{}] 已由适配器编排器启动，代际 {}", spec.botKey().botId(), status.generationId());
+        } catch (AdapterOperationException e) {
+            log.error("Bot [{}] 启动失败: {}", spec.botKey().botId(), e.getMessage(), e);
+        }
+        bot = botRegistry.find(spec.botKey()).orElseThrow(() ->
+                new IllegalStateException("适配器实例创建失败且没有产生机器人句柄: " + spec.instanceId()));
         DefaultSingletonBeanRegistry registry =
                 (DefaultSingletonBeanRegistry) applicationContext.getBeanFactory();
         registry.registerSingleton("yuniBot", bot);
