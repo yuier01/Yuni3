@@ -3,6 +3,7 @@ package com.yuier.yuni.runtime.module;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 /**
  * 一个模块实例及其代际生命周期。
@@ -17,6 +18,7 @@ public final class ModuleGeneration {
     private final ModuleDescriptor descriptor;
     private final ModuleContext context;
     private ModuleInstance module;
+    private final Consumer<ModuleGeneration> onTerminal;
     private final Object lifecycleLock = new Object();
 
     private volatile ModuleState state = ModuleState.CREATED;
@@ -25,11 +27,13 @@ public final class ModuleGeneration {
     ModuleGeneration(ModuleGenerationId id,
                      ModuleDescriptor descriptor,
                      ModuleContext context,
-                     ModuleInstance module) {
+                     ModuleInstance module,
+                     Consumer<ModuleGeneration> onTerminal) {
         this.id = id;
         this.descriptor = descriptor;
         this.context = context;
         this.module = module;
+        this.onTerminal = onTerminal;
     }
 
     public ModuleGenerationId id() {
@@ -67,7 +71,7 @@ public final class ModuleGeneration {
             } catch (Throwable startError) {
                 Throwable combined = cleanupLocked(startError);
                 failure = combined;
-                state = ModuleState.FAILED;
+                markTerminal(ModuleState.FAILED);
                 throw new ModuleLifecycleException("模块启动失败: " + descriptor + " (" + id + ")",
                         combined);
             }
@@ -106,7 +110,7 @@ public final class ModuleGeneration {
             } catch (Throwable drainError) {
                 Throwable combined = cleanupLocked(drainError);
                 failure = combined;
-                state = ModuleState.FAILED;
+                markTerminal(ModuleState.FAILED);
                 throw new ModuleLifecycleException("模块进入排空失败: " + descriptor + " (" + id + ")",
                         combined);
             }
@@ -132,10 +136,10 @@ public final class ModuleGeneration {
                 Throwable closeError = cleanupLocked(null);
                 if (closeError != null) {
                     failure = closeError;
-                    state = ModuleState.FAILED;
+                    markTerminal(ModuleState.FAILED);
                     throw new ModuleLifecycleException("模块资源关闭失败: " + descriptor, closeError);
                 }
-                state = ModuleState.STOPPED;
+                markTerminal(ModuleState.STOPPED);
                 return new StopResult(StopOutcome.STOPPED, 0);
             }
 
@@ -160,11 +164,11 @@ public final class ModuleGeneration {
             Throwable combined = cleanupLocked(primary);
             if (combined != null) {
                 failure = combined;
-                state = ModuleState.FAILED;
+                markTerminal(ModuleState.FAILED);
                 throw new ModuleLifecycleException("模块停止失败: " + descriptor + " (" + id + ")",
                         combined);
             }
-            state = ModuleState.STOPPED;
+            markTerminal(ModuleState.STOPPED);
             return new StopResult(drainTimedOut ? StopOutcome.DRAIN_TIMED_OUT : StopOutcome.DRAINED,
                     remaining);
         }
@@ -181,8 +185,13 @@ public final class ModuleGeneration {
             }
             Throwable combined = cleanupLocked(cause);
             failure = combined;
-            state = ModuleState.FAILED;
+            markTerminal(ModuleState.FAILED);
         }
+    }
+
+    private void markTerminal(ModuleState terminal) {
+        state = terminal;
+        onTerminal.accept(this);
     }
 
     /**

@@ -76,9 +76,9 @@ class AdapterSupervisorTest {
         assertThrows(BotUnavailableException.class, firstHandle::getGroupList);
         assertEquals(BotStatus.ONLINE, secondHandle.getStatus());
         verify(firstBot).disconnect();
-        assertEquals(ModuleState.STOPPED,
-                fixture.host.generations().stream().filter(g -> g.id().equals(firstStatus.generationId()))
-                        .findFirst().orElseThrow().state());
+        assertTrue(fixture.host.generations().stream()
+                        .noneMatch(g -> g.id().equals(firstStatus.generationId())),
+                "终止后的代际必须被宿主释放");
 
         AdapterStatus restarted = fixture.supervisor.start("first");
         assertEquals(ModuleState.ACTIVE, restarted.state());
@@ -114,7 +114,7 @@ class AdapterSupervisorTest {
         handle.getGroupList();
         verify(newBot).getGroupList();
         verify(oldBot, never()).getGroupList();
-        assertEquals(ModuleState.STOPPED, generation(fixture, before.generationId()).state());
+        assertTrue(fixture.host.generations().stream().noneMatch(g -> g.id().equals(before.generationId())));
         assertEquals(ModuleState.ACTIVE, generation(fixture, after.generationId()).state());
         fixture.supervisor.shutdown();
     }
@@ -140,8 +140,8 @@ class AdapterSupervisorTest {
         verify(failingCandidate, never()).getGroupList();
         verify(oldBot, never()).disconnect();
         verify(failingCandidate).disconnect();
-        assertEquals(ModuleState.FAILED, generation(fixture, fixture.host.generations().stream()
-                .filter(g -> !g.id().equals(before.generationId())).findFirst().orElseThrow().id()).state());
+        assertEquals(1, fixture.host.generations().size(), "失败候选已清理，只保留当前活动代际");
+        assertEquals(before.generationId(), fixture.host.generations().get(0).id());
 
         AdapterStatus afterSuccess = fixture.supervisor.updateConfiguration("first", Map.of("value", 3));
         assertEquals(ModuleState.ACTIVE, afterSuccess.state());
@@ -229,7 +229,7 @@ class AdapterSupervisorTest {
             AdapterStatus after = updating.get(1, TimeUnit.SECONDS);
             assertEquals(ModuleState.ACTIVE, after.state());
             assertEquals(before.revision() + 1, after.revision());
-            assertEquals(ModuleState.STOPPED, generation(fixture, before.generationId()).state());
+            assertTrue(fixture.host.generations().stream().noneMatch(g -> g.id().equals(before.generationId())));
         } finally {
             releaseCall.countDown();
             callers.shutdownNow();

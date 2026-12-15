@@ -65,7 +65,7 @@ class ModuleHostTest {
         assertEquals(1, held.get().closeCalls);
         assertThrows(IllegalStateException.class, generation::activate);
         assertThrows(IllegalStateException.class, generation::start);
-        assertEquals(1, host.generations().size());
+        assertTrue(host.generations().isEmpty(), "终止代际不能被宿主继续强引用");
     }
 
     @Test
@@ -266,7 +266,7 @@ class ModuleHostTest {
         assertThrows(ModuleLifecycleException.class, () -> host.stopAll(Duration.ofSeconds(1)));
         assertEquals(ModuleState.FAILED, first.state());
         assertEquals(ModuleState.STOPPED, second.state());
-        assertEquals(List.of(first, second), host.generations());
+        assertTrue(host.generations().isEmpty());
     }
 
     private static List<String> events() {

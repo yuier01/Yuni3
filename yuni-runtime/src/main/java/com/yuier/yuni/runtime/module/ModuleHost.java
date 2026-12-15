@@ -39,9 +39,13 @@ public final class ModuleHost {
             closeAfterCreateFailure(context, failure);
             throw failure;
         }
-        ModuleGeneration generation = new ModuleGeneration(id, descriptor, context, instance);
+        ModuleGeneration generation = new ModuleGeneration(id, descriptor, context, instance, this::release);
         generations.add(generation);
         return generation;
+    }
+
+    private void release(ModuleGeneration generation) {
+        generations.remove(generation);
     }
 
     private static void closeAfterCreateFailure(ModuleContext context, Throwable primary) {
@@ -53,7 +57,10 @@ public final class ModuleHost {
     }
 
     /**
-     * 返回所有代际，包括已经停止或失败的历史记录，按创建顺序排列。
+     * 返回当前尚未终止的代际，按创建顺序排列。
+     *
+     * <p>终止或失败的代际会立刻从宿主中移除，不再被宿主强引用；需要诊断时
+     * 由调用方持有返回的代际引用或从日志读取。宿主不保留无限增长的历史。</p>
      */
     public List<ModuleGeneration> generations() {
         return generations.stream()
