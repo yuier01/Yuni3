@@ -161,6 +161,11 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
             throw new AdapterOperationException("协议 " + protocol + " 仍有活动实例，不能卸载适配器实现");
         }
         byDigest.remove(digest);
+        try {
+            installed.provider.close();
+        } catch (RuntimeException e) {
+            log.warn("关闭适配器提供者失败: {}", installed.manifest.id(), e);
+        }
         closeQuietly(installed.loader);
         try {
             Files.deleteIfExists(installed.stored.path());
@@ -315,6 +320,11 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
     @Override
     public synchronized void close() {
         for (Installed installed : byDigest.values()) {
+            try {
+                installed.provider.close();
+            } catch (RuntimeException e) {
+                log.warn("关闭适配器提供者失败: {}", installed.manifest.id(), e);
+            }
             closeQuietly(installed.loader);
         }
         byDigest.clear();

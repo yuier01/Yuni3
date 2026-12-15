@@ -1,15 +1,25 @@
 package com.yuier.yuni.adapter.onebot.managed;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.yuier.yuni.adapter.config.OneBotProperties;
 import com.yuier.yuni.adapter.onebot.OneBotBot;
 import com.yuier.yuni.adapter.onebot.OneBotProtocolHandler;
+import com.yuier.yuni.adapter.onebot.model.MessageEvent;
+import com.yuier.yuni.adapter.onebot.model.MessageSentEvent;
+import com.yuier.yuni.adapter.onebot.model.MetaEvent;
+import com.yuier.yuni.adapter.onebot.model.NoticeEvent;
+import com.yuier.yuni.adapter.onebot.model.OneBotEvent;
+import com.yuier.yuni.adapter.onebot.model.RequestEvent;
 import com.yuier.yuni.adapter.onebot.transport.ws.OneBotWsTransport;
 import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.runtime.transport.ws.WsClientFactory;
+import com.yuier.yuni.core.util.PolymorphicRegistrationProcessor;
 
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -27,6 +37,32 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
     private final JsonCodec jsonCodec;
     private final WsClientFactory wsClientFactory;
     private final Function<String, String> environmentResolver;
+    private final boolean ownsWsClientFactory;
+
+    /**
+     * 外部制品实例化入口：提供者自行装配独立 ObjectMapper、OneBot 多态类型和
+     * WS 客户端工厂，不依赖宿主 Spring 容器。
+     */
+    public OneBotWsAdapterProvider() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
+        PolymorphicRegistrationProcessor polymorphic = new PolymorphicRegistrationProcessor();
+        polymorphic.applyTo(mapper);
+        mapper.registerSubtypes(
+                new NamedType(MessageEvent.class, "message"),
+                new NamedType(MessageSentEvent.class, "message_sent"),
+                new NamedType(MetaEvent.class, "meta_event"),
+                new NamedType(NoticeEvent.class, "notice"),
+                new NamedType(RequestEvent.class, "request"));
+        JsonCodec codec = new JsonCodec(mapper);
+        this.objectMapper = mapper;
+        this.protocolHandler = new OneBotProtocolHandler(mapper, codec);
+        this.jsonCodec = codec;
+        this.wsClientFactory = new WsClientFactory();
+        this.environmentResolver = System::getenv;
+        this.ownsWsClientFactory = true;
+    }
 
     public OneBotWsAdapterProvider(ObjectMapper objectMapper,
                                    OneBotProtocolHandler protocolHandler,
@@ -45,6 +81,7 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec");
         this.wsClientFactory = Objects.requireNonNull(wsClientFactory, "wsClientFactory");
         this.environmentResolver = Objects.requireNonNull(environmentResolver, "environmentResolver");
+        this.ownsWsClientFactory = false;
     }
 
     @Override
@@ -70,6 +107,13 @@ public final class OneBotWsAdapterProvider implements AdapterProvider {
         properties.getWs().setReconnectWaitSeconds(config.reconnectWaitSeconds());
         OneBotWsTransport transport = new OneBotWsTransport(properties, jsonCodec, wsClientFactory);
         return new OneBotBot(properties, protocolHandler, transport, jsonCodec, botKey.botId());
+    }
+
+    @Override
+    public void close() {
+        if (ownsWsClientFactory) {
+            wsClientFactory.close();
+        }
     }
 
     private String resolveToken(OneBotWsConfig config) {
