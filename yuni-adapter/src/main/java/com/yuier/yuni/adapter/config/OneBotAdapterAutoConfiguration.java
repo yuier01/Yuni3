@@ -10,6 +10,7 @@ import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.YuniBotFactory;
 import com.yuier.yuni.runtime.transport.ws.WsClientFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -46,18 +47,10 @@ public class OneBotAdapterAutoConfiguration {
         return new OneBotHttpTransport(properties);
     }
 
-    @Bean
+    @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
     public WsClientFactory oneBotWsClientFactory() {
         return new WsClientFactory();
-    }
-
-    @Bean(destroyMethod = "close")
-    @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
-    public OneBotWsTransport oneBotWsTransport(OneBotProperties properties,
-                                                JsonCodec jsonCodec,
-                                                WsClientFactory wsClientFactory) {
-        return new OneBotWsTransport(properties, jsonCodec, wsClientFactory);
     }
 
     /**
@@ -68,7 +61,8 @@ public class OneBotAdapterAutoConfiguration {
     @Bean
     public YuniBotFactory oneBotYuniBotFactory(OneBotProperties properties,
                                                 OneBotProtocolHandler protocolHandler,
-                                                OneBotTransport transport,
+                                                ObjectProvider<OneBotTransport> transportProvider,
+                                                ObjectProvider<WsClientFactory> wsFactoryProvider,
                                                 JsonCodec jsonCodec) {
         return new YuniBotFactory() {
             @Override
@@ -78,7 +72,26 @@ public class OneBotAdapterAutoConfiguration {
 
             @Override
             public YuniBot createBot() {
+                OneBotTransport transport = "ws".equalsIgnoreCase(properties.getMode())
+                        ? new OneBotWsTransport(properties, jsonCodec, requireWsFactory(wsFactoryProvider))
+                        : requireHttpTransport(transportProvider);
                 return new OneBotBot(properties, protocolHandler, transport, jsonCodec, botId);
+            }
+
+            private WsClientFactory requireWsFactory(ObjectProvider<WsClientFactory> provider) {
+                WsClientFactory factory = provider.getIfAvailable();
+                if (factory == null) {
+                    throw new IllegalStateException("OneBot WS 模式缺少 WsClientFactory");
+                }
+                return factory;
+            }
+
+            private OneBotTransport requireHttpTransport(ObjectProvider<OneBotTransport> provider) {
+                OneBotTransport transport = provider.getIfAvailable();
+                if (transport == null) {
+                    throw new IllegalStateException("OneBot HTTP 模式缺少传输实现");
+                }
+                return transport;
             }
         };
     }

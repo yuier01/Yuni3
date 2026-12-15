@@ -1,12 +1,19 @@
 package com.yuier.yuni.engine.manager.init;
 
-import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.BotHandle;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotRegistry;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.YuniBotFactory;
+import com.yuier.yuni.engine.bot.ManagedBotModule;
 import com.yuier.yuni.engine.event.EventBridge;
+import com.yuier.yuni.runtime.module.ModuleDescriptor;
+import com.yuier.yuni.runtime.module.ModuleGeneration;
+import com.yuier.yuni.runtime.module.ModuleHost;
+import com.yuier.yuni.runtime.module.ModuleLifecycleException;
+import com.yuier.yuni.runtime.module.StopOutcome;
+import com.yuier.yuni.runtime.module.StopResult;
+import jakarta.annotation.PreDestroy;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +22,7 @@ import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -43,11 +51,17 @@ public class BotManager {
     private ConfigurableApplicationContext applicationContext;
     @Autowired
     private BotRegistry botRegistry;
+    @Autowired
+    private ModuleHost moduleHost;
 
     @Getter
     private BotHandle bot;
 
     private BotRegistry.Registration registration;
+    private ModuleGeneration generation;
+
+    private static final Duration START_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration STOP_DRAIN_TIMEOUT = Duration.ofSeconds(2);
 
     /**
      * 初始化 bot 连接：
@@ -82,28 +96,43 @@ public class BotManager {
         YuniBot created = factory.createBot();
         BotKey botKey = BotKey.of(created.getPlatform(), created.getBotId());
         registration = botRegistry.register(botKey);
-        registration.bind(created);
         bot = registration.handle();
+
+        log.info("建立与聊天前端的连接: {}", botKey);
+        ManagedBotModule module = new ManagedBotModule(created, eventBridge, START_TIMEOUT);
+        generation = moduleHost.create(
+                new ModuleDescriptor("adapter:" + factory.getProtocolType(), "configured"), ignored -> module);
+        try {
+            generation.start();
+            generation.activate();
+            registration.bind(created);
+            log.info("Bot [{}] 已成功连接，适配器代际 {}", bot.getBotId(), generation.id());
+        } catch (ModuleLifecycleException e) {
+            log.error("Bot [{}] 启动失败: {}", bot.getBotId(), e.getMessage(), e);
+        }
 
         // 容器和业务只拿到稳定句柄，不持有可被替换的适配器代际对象
         DefaultSingletonBeanRegistry registry =
                 (DefaultSingletonBeanRegistry) applicationContext.getBeanFactory();
         registry.registerSingleton("yuniBot", bot);
+    }
 
-        log.info("注册业务事件回调...");
-        created.setEventCallback(eventBridge);
-
-        log.info("建立与聊天前端的连接: {}", botKey);
-        created.connect().thenRun(() -> {
-            if (created.getStatus() == BotStatus.ONLINE) {
-                log.info("Bot [{}] 已成功连接", bot.getBotId());
-            } else {
-                log.warn("Bot [{}] 连接状态: {}", bot.getBotId(), bot.getStatus());
+    @PreDestroy
+    public void shutdown() {
+        if (generation != null) {
+            try {
+                StopResult result = generation.stop(STOP_DRAIN_TIMEOUT);
+                if (result.outcome() == StopOutcome.DRAIN_TIMED_OUT) {
+                    log.warn("关闭 Bot [{}] 时仍有 {} 项在途工作",
+                            bot != null ? bot.getBotId() : "unknown", result.remainingWork());
+                }
+            } catch (ModuleLifecycleException e) {
+                log.error("停止 Bot 适配器代际失败: {}", e.getMessage(), e);
             }
-        }).exceptionally(e -> {
-            log.error("Bot 连接失败: {}", e.getMessage());
-            return null;
-        });
+        }
+        if (registration != null) {
+            botRegistry.remove(registration);
+        }
     }
 
     /** 获取稳定机器人句柄；它会在调用时解析到当前接入代际。 */
