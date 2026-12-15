@@ -433,6 +433,38 @@ public final class PluginRuntime {
     }
 
     /**
+     * 必需能力被撤销时，把依赖它的已激活插件降级：卸载整组同 jar 插件并重新从 jar 加载。
+     * 能力仍缺失时依赖插件停在 PENDING，能力重新发布后由 activatePending 自动恢复。
+     *
+     * @return 触发降级的加载单元数量
+     */
+    public int suspendDependentsOf(Class<?> serviceType) {
+        java.util.Set<String> artifactIds = new java.util.LinkedHashSet<>();
+        for (PluginFiber fiber : fibers.getAll()) {
+            if (fiber.getState() == FiberState.ACTIVE
+                    && fiber.getMetadata().getRequiredServices().contains(serviceType)
+                    && !fiber.getArtifactId().isBlank()) {
+                artifactIds.add(fiber.getArtifactId());
+            }
+        }
+        int suspended = 0;
+        for (String artifactId : artifactIds) {
+            Optional<PluginFiber> representative = fibers.pluginsOfArtifact(artifactId).stream()
+                    .filter(fiber -> fiber.getState() == FiberState.ACTIVE).findFirst();
+            if (representative.isEmpty()) {
+                continue;
+            }
+            try {
+                reload(representative.get().getId());
+                suspended++;
+            } catch (RuntimeException error) {
+                log.warn("插件 {} 因能力撤销降级失败: {}", artifactId, error.getMessage());
+            }
+        }
+        return suspended;
+    }
+
+    /**
      * 报告仍停在 PENDING 状态的插件及其缺失依赖。
      *
      * <p>启动流程结束时应调用本方法。返回非空表示有插件无法加载——

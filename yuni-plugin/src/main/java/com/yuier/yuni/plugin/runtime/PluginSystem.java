@@ -314,6 +314,11 @@ public final class PluginSystem implements BotAvailabilityListener {
         publishedBot = availableBots.isEmpty() ? null : availableBots.iterator().next();
         if (publishedBot != null) {
             current.publishService(YuniBot.class, publishedBot);
+        } else {
+            int suspended = current.suspendDependentsOf(YuniBot.class);
+            if (suspended > 0) {
+                log.info("机器人能力已撤销，已降级 {} 个依赖插件加载单元", suspended);
+            }
         }
     }
 
