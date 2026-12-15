@@ -5,6 +5,10 @@ import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.AdapterInstanceContext;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.bot.MessageSendCapability;
+import com.yuier.yuni.core.bot.GroupQueryCapability;
+import com.yuier.yuni.core.bot.BotStatusCapability;
+import com.yuier.yuni.core.bot.GroupMemberQueryCapability;
 
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -49,6 +53,18 @@ public final class OneBotArtifactProvider implements AdapterProvider {
         YuniBot bot = createBot(botKey, configuration);
         // 传输和路由由实例作用域持有；disconnect 幂等，模块关闭和资源释放都可调用。
         instanceContext.onClose(bot::disconnect);
+        if (bot instanceof MessageSendCapability capability) {
+            instanceContext.registerCapability(MessageSendCapability.class, capability);
+        }
+        if (bot instanceof GroupQueryCapability capability) {
+            instanceContext.registerCapability(GroupQueryCapability.class, capability);
+        }
+        if (bot instanceof BotStatusCapability capability) {
+            instanceContext.registerCapability(BotStatusCapability.class, capability);
+        }
+        if (bot instanceof GroupMemberQueryCapability capability) {
+            instanceContext.registerCapability(GroupMemberQueryCapability.class, capability);
+        }
         return bot;
     }
 

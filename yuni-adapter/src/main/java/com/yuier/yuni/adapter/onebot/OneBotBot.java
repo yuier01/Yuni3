@@ -31,7 +31,8 @@ import java.util.stream.Collectors;
  */
 
 @Slf4j
-public class OneBotBot implements YuniBot {
+public class OneBotBot implements YuniBot, MessageSendCapability, GroupQueryCapability,
+        BotStatusCapability, GroupMemberQueryCapability {
 
     private final OneBotProperties properties;
     private final OneBotProtocolHandler protocolHandler;

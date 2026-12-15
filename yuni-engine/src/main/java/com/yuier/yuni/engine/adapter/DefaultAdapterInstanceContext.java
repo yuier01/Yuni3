@@ -14,6 +14,8 @@ import java.util.List;
 public final class DefaultAdapterInstanceContext implements AdapterInstanceContext {
     private final BotKey botKey;
     private final List<AutoCloseable> resources = new ArrayList<>();
+    private final List<CapabilitySpec> pendingCapabilities = new ArrayList<>();
+    private final List<BotCapabilityLease<?>> capabilityLeases = new ArrayList<>();
     private final DefaultBotCapabilityRegistry capabilityRegistry;
     private boolean closed;
 
@@ -36,8 +38,24 @@ public final class DefaultAdapterInstanceContext implements AdapterInstanceConte
         if (capabilityRegistry == null) {
             throw new IllegalStateException("宿主未提供能力目录");
         }
-        BotCapabilityLease<T> lease = capabilityRegistry.register(botKey, capabilityType, capability);
-        resources.add(lease::close);
+        pendingCapabilities.add(new CapabilitySpec(capabilityType, capability));
+    }
+
+    /**
+     * 候选实例真正启动成功后发布能力；未激活的候选不能对外可见。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public synchronized void activate() {
+        if (closed) {
+            throw new IllegalStateException("适配器实例上下文已关闭");
+        }
+        if (capabilityRegistry == null) {
+            return;
+        }
+        for (CapabilitySpec spec : pendingCapabilities) {
+            capabilityLeases.add(capabilityRegistry.register(botKey, (Class) spec.type(), spec.capability()));
+        }
+        pendingCapabilities.clear();
     }
 
     @Override
@@ -53,6 +71,11 @@ public final class DefaultAdapterInstanceContext implements AdapterInstanceConte
             return;
         }
         closed = true;
+        for (BotCapabilityLease<?> lease : capabilityLeases) {
+            lease.close();
+        }
+        capabilityLeases.clear();
+        pendingCapabilities.clear();
         for (int i = resources.size() - 1; i >= 0; i--) {
             try {
                 resources.get(i).close();
@@ -61,5 +84,8 @@ public final class DefaultAdapterInstanceContext implements AdapterInstanceConte
             }
         }
         resources.clear();
+    }
+
+    private record CapabilitySpec(Class<?> type, Object capability) {
     }
 }

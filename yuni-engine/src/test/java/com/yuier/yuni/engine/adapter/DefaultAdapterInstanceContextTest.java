@@ -34,6 +34,8 @@ class DefaultAdapterInstanceContextTest {
         DefaultAdapterInstanceContext context = new DefaultAdapterInstanceContext(key, registry);
         SampleCapability capability = () -> "ok";
         context.registerCapability(SampleCapability.class, capability);
+        assertTrue(registry.find(key, SampleCapability.class).isEmpty(), "未激活候选不能暴露能力");
+        context.activate();
         var lease = registry.lease(key, SampleCapability.class).orElseThrow();
         assertTrue(lease.isValid());
         assertEquals("ok", lease.capability().value());

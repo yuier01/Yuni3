@@ -594,7 +594,8 @@ public final class AdapterSupervisor {
             instanceContext.close();
             throw wrap("创建适配器代际失败: " + spec.instanceId(), error);
         }
-        return new Candidate(new TrackedYuniBot(bot, generation.context().work()), generation, eventRoute);
+        return new Candidate(new TrackedYuniBot(bot, generation.context().work()), generation, eventRoute,
+                instanceContext);
     }
 
     private GateTarget openGateTarget(String instanceId) {
@@ -609,6 +610,7 @@ public final class AdapterSupervisor {
         try {
             candidate.generation.start();
             candidate.generation.activate();
+            candidate.instanceContext.activate();
             return candidate.trackedBot;
         } catch (RuntimeException error) {
             throw wrap("适配器候选启动失败: " + candidate.generation.id(), error);
@@ -747,11 +749,14 @@ public final class AdapterSupervisor {
         private final YuniBot trackedBot;
         private final ModuleGeneration generation;
         private final AdapterEventGate.Route eventRoute;
+        private final DefaultAdapterInstanceContext instanceContext;
 
-        private Candidate(YuniBot trackedBot, ModuleGeneration generation, AdapterEventGate.Route eventRoute) {
+        private Candidate(YuniBot trackedBot, ModuleGeneration generation, AdapterEventGate.Route eventRoute,
+                          DefaultAdapterInstanceContext instanceContext) {
             this.trackedBot = trackedBot;
             this.generation = generation;
             this.eventRoute = eventRoute;
+            this.instanceContext = instanceContext;
         }
     }
 }
