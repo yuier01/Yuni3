@@ -2,6 +2,7 @@ package com.yuier.yuni.adapter.onebot.managed;
 
 import com.yuier.yuni.core.bot.AdapterHostServices;
 import com.yuier.yuni.core.bot.AdapterProvider;
+import com.yuier.yuni.core.bot.AdapterInstanceContext;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.YuniBot;
 
@@ -40,6 +41,15 @@ public final class OneBotArtifactProvider implements AdapterProvider {
         Map<String, Object> transferConfig = new LinkedHashMap<>(configuration);
         transferConfig.remove("mode");
         return useHttp ? http.createBot(botKey, transferConfig) : ws.createBot(botKey, transferConfig);
+    }
+
+    @Override
+    public YuniBot createBot(BotKey botKey, Map<String, Object> configuration,
+                             AdapterInstanceContext instanceContext) {
+        YuniBot bot = createBot(botKey, configuration);
+        // 传输和路由由实例作用域持有；disconnect 幂等，模块关闭和资源释放都可调用。
+        instanceContext.onClose(bot::disconnect);
+        return bot;
     }
 
     @Override
