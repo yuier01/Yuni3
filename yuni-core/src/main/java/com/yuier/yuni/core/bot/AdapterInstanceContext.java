@@ -8,6 +8,11 @@ public interface AdapterInstanceContext {
     BotKey botKey();
 
     /**
+     * 为该实例代际登记一项细粒度能力，代际关闭时自动撤销。
+     */
+    <T> void registerCapability(Class<T> capabilityType, T capability);
+
+    /**
      * 登记随实例代际关闭而释放的资源。
      */
     void onClose(AutoCloseable resource);

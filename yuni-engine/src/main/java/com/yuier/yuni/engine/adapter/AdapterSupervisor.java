@@ -572,7 +572,8 @@ public final class AdapterSupervisor {
 
     private Candidate prepare(AdapterProvider provider, AdapterInstanceSpec spec, AdapterEventGate gate) {
         YuniBot bot;
-        DefaultAdapterInstanceContext instanceContext = new DefaultAdapterInstanceContext(spec.botKey());
+        DefaultAdapterInstanceContext instanceContext =
+                new DefaultAdapterInstanceContext(spec.botKey(), capabilityRegistry());
         try {
             bot = provider.createBot(spec.botKey(), spec.configuration(), instanceContext);
         } catch (RuntimeException error) {
@@ -612,6 +613,15 @@ public final class AdapterSupervisor {
         } catch (RuntimeException error) {
             throw wrap("适配器候选启动失败: " + candidate.generation.id(), error);
         }
+    }
+
+    private com.yuier.yuni.engine.bot.DefaultBotCapabilityRegistry capabilityRegistry() {
+        for (BotAvailabilityListener listener : availabilityListeners) {
+            if (listener instanceof com.yuier.yuni.engine.bot.DefaultBotCapabilityRegistry registry) {
+                return registry;
+            }
+        }
+        return null;
     }
 
     private AdapterProvider providerFor(String protocolType) {

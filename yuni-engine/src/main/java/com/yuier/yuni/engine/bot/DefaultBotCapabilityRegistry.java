@@ -50,16 +50,28 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
 
     private final Map<Key, Lease> entries = new ConcurrentHashMap<>();
 
+    /**
+     * 实例上下文动态登记能力的入口；同一键/类型的新能力使旧租约失效。
+     */
+    public <T> BotCapabilityLease<T> register(BotKey botKey, Class<T> capabilityType, T capability) {
+        Key key = new Key(botKey, capabilityType);
+        Lease lease = new Lease(key, capability, capability);
+        Lease previous = entries.put(key, lease);
+        if (previous != null) {
+            previous.valid.set(false);
+        }
+        @SuppressWarnings("unchecked")
+        BotCapabilityLease<T> typed = (BotCapabilityLease<T>) lease;
+        return typed;
+    }
+
     @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
     public void botAvailable(YuniBot bot) {
         BotKey key = BotKey.of(bot.getPlatform(), bot.getBotId());
         for (Class<?> type : CAPABILITIES) {
             if (type.isInstance(bot)) {
-                Key capabilityKey = new Key(key, type);
-                Lease previous = entries.put(capabilityKey, new Lease(capabilityKey, bot, bot));
-                if (previous != null) {
-                    previous.valid.set(false);
-                }
+                register(key, (Class) type, bot);
             }
         }
     }
