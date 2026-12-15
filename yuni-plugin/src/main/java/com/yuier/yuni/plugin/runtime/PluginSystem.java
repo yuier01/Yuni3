@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.BotAvailabilityListener;
+import com.yuier.yuni.core.bot.BotCapabilityRegistry;
 import com.yuier.yuni.core.model.bot.Bot;
 import com.yuier.yuni.core.model.bot.BotApp;
 import com.yuier.yuni.core.task.DynamicTaskManager;
@@ -73,6 +74,7 @@ public final class PluginSystem implements BotAvailabilityListener {
 
     /** jar 描述解析用的映射器。 */
     private final ObjectMapper objectMapper;
+    private final BotCapabilityRegistry botCapabilityRegistry;
 
     /** 机器人业务配置（提供命令前缀）。 */
     private final BotApp botApp;
@@ -181,10 +183,12 @@ public final class PluginSystem implements BotAvailabilityListener {
                         BotApp botApp,
                         GroupUserPluginPermissionService permissionStore,
                         GroupPluginAbilityService abilityService,
+                        BotCapabilityRegistry botCapabilityRegistry,
                         @Value("${bot.app.plugin.directory:plugins}") String pluginDirectory) {
         this.taskManager = taskManager;
         this.jsonCodec = jsonCodec;
         this.objectMapper = objectMapper;
+        this.botCapabilityRegistry = botCapabilityRegistry;
         this.botProvider = botProvider;
         this.botConfigProvider = botConfig;
         this.dataServiceProvider = dataServiceProvider;
@@ -227,6 +231,7 @@ public final class PluginSystem implements BotAvailabilityListener {
         newRuntime.registerService(YuniHttp.class, yuniHttp);
         newRuntime.registerService(PermissionService.class, permissionService);
         newRuntime.registerService(JsonCodec.class, jsonCodec);
+        newRuntime.registerService(BotCapabilityRegistry.class, botCapabilityRegistry);
 
         YuniBot bot = botProvider.getIfAvailable();
         if (bot != null) {

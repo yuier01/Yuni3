@@ -10,6 +10,7 @@ import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.engine.event.EventBridge;
 import com.yuier.yuni.engine.event.BotEventIngress;
 import com.yuier.yuni.engine.adapter.artifact.AdapterArtifactRegistry;
+import com.yuier.yuni.engine.bot.DefaultBotCapabilityRegistry;
 import com.yuier.yuni.runtime.module.ModuleHost;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +26,11 @@ import java.io.IOException;
  */
 @Configuration
 public class AdapterRuntimeConfig {
+
+    @Bean
+    public DefaultBotCapabilityRegistry botCapabilityRegistry() {
+        return new DefaultBotCapabilityRegistry();
+    }
 
     @Bean
     public AdapterHttpGatewayService adapterHttpGatewayService() {
