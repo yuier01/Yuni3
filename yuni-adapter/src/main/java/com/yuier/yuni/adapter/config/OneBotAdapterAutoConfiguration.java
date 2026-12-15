@@ -9,7 +9,7 @@ import com.yuier.yuni.adapter.onebot.transport.ws.OneBotWsTransport;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.YuniBotFactory;
-import com.yuier.yuni.core.net.ws.yuni.YuniWebSocketManager;
+import com.yuier.yuni.runtime.transport.ws.WsClientFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -48,10 +48,16 @@ public class OneBotAdapterAutoConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
+    public WsClientFactory oneBotWsClientFactory() {
+        return new WsClientFactory();
+    }
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "yuni.protocol.onebot.mode", havingValue = "ws")
     public OneBotWsTransport oneBotWsTransport(OneBotProperties properties,
                                                 JsonCodec jsonCodec,
-                                                YuniWebSocketManager wsManager) {
-        return new OneBotWsTransport(properties, jsonCodec, wsManager);
+                                                WsClientFactory wsClientFactory) {
+        return new OneBotWsTransport(properties, jsonCodec, wsClientFactory);
     }
 
     /**

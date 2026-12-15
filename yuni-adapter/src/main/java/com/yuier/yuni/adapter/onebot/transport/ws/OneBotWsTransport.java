@@ -3,175 +3,160 @@ package com.yuier.yuni.adapter.onebot.transport.ws;
 import com.yuier.yuni.adapter.config.OneBotProperties;
 import com.yuier.yuni.adapter.onebot.transport.OneBotTransport;
 import com.yuier.yuni.core.bot.JsonCodec;
-import com.yuier.yuni.core.net.ws.yuni.ConnectionLostException;
-import com.yuier.yuni.core.net.ws.yuni.WsRequestModel;
-import com.yuier.yuni.core.net.ws.yuni.YuniBusinessProxyListener;
-import com.yuier.yuni.core.net.ws.yuni.YuniWebSocketConnector;
-import com.yuier.yuni.core.net.ws.yuni.YuniWebSocketManager;
+import com.yuier.yuni.runtime.transport.ws.WsClient;
+import com.yuier.yuni.runtime.transport.ws.WsClientFactory;
+import com.yuier.yuni.runtime.transport.ws.WsClientListener;
+import com.yuier.yuni.runtime.transport.ws.WsClientSettings;
+import lombok.extern.slf4j.Slf4j;
+
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.WebSocket;
-import okio.ByteString;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 /**
- * @Title: OneBotWsTransport
- * @Author yuier
- * @Package com.yuier.yuni.adapter.onebot.transport.ws
- * @Date 2026/06/09
- * @description: OneBot WebSocket 传输层实现。
- *               管理两条 WS 连接：
- *               - /api：发送 API 请求、接收响应
- *               - /event：接收 OneBot 事件推送
- *               替代原 engine 模块中的 OneBotEventWsProxyListener
- *               和 adapter 中分散的 WS 连接管理逻辑。
+ * OneBot v11 的 WebSocket 传输实现。
+ *
+ * <p>本类只负责 OneBot 的协议语义：连接 {@code /api} 和 {@code /event} 两个端点，
+ * 用 echo 匹配请求和响应，以及把事件文本转交给适配器监听器。WebSocket 的建连、
+ * 心跳、断线重连和关闭由宿主管理的 {@link WsClient} 完成。</p>
  */
-
 @Slf4j
-@RequiredArgsConstructor
-public class OneBotWsTransport implements OneBotTransport {
-
-    public static final String API_SOCKET_ID = "onebot_api";
-    public static final String EVENT_SOCKET_ID = "onebot_event";
+public class OneBotWsTransport implements OneBotTransport, AutoCloseable {
 
     private final OneBotProperties properties;
     private final JsonCodec jsonCodec;
-    private final YuniWebSocketManager wsManager;
+    private final WsClientFactory wsClientFactory;
+    private final Object lifecycleLock = new Object();
+    private final Map<String, PendingRequest> pendingRequests = new ConcurrentHashMap<>();
 
-    private Consumer<String> eventCallback;
+    private volatile Consumer<String> eventCallback;
+    private volatile WsClient apiClient;
+    private volatile WsClient eventClient;
+    private volatile CompletableFuture<Void> startup;
+    private volatile CompletableFuture<Void> shutdown;
+    private volatile boolean started;
+    private volatile boolean closed;
 
-    /** /api 连接是否已建立 */
-    private final AtomicBoolean apiConnected = new AtomicBoolean(false);
-
-    /**
-     * 重连信号锁。onOpen 时释放，sendApiRequest 在断联重试时等待它。
-     * 初始 count=0 表示尚未需要等待（首次连接由 connect() 保证）。
-     */
-    private volatile CountDownLatch reconnectLatch = new CountDownLatch(0);
-
-    /** /api 连接的 connector */
-    private YuniWebSocketConnector apiConnector;
-
-
-    // ==================== 生命周期 ====================
+    public OneBotWsTransport(OneBotProperties properties,
+                             JsonCodec jsonCodec,
+                             WsClientFactory wsClientFactory) {
+        this.properties = properties;
+        this.jsonCodec = jsonCodec;
+        this.wsClientFactory = wsClientFactory;
+    }
 
     @Override
     public CompletableFuture<Void> connect() {
-        CompletableFuture<Void> future = new CompletableFuture<>();
-        try {
-            // 初始化重连锁（首次连接需等待 onOpen）
-            reconnectLatch = new CountDownLatch(1);
-            startApiSession();
-            startEventSession();
-            log.info("[OneBotWsTransport] WS 传输层已启动");
-            future.complete(null);
-        } catch (Exception e) {
-            future.completeExceptionally(e);
+        CompletableFuture<Void> newStartup;
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return CompletableFuture.failedFuture(new IllegalStateException("OneBot WS 传输层已关闭"));
+            }
+            if (started) {
+                return startup;
+            }
+            started = true;
+
+            WsClient api = wsClientFactory.newClient(settings("/api"), new ApiListener());
+            WsClient event = wsClientFactory.newClient(settings("/event"), new EventListener());
+            apiClient = api;
+            eventClient = event;
+            newStartup = api.connect().thenCombine(event.connect(), (apiReady, eventReady) -> (Void) null);
+            startup = newStartup;
         }
-        return future;
+
+        newStartup.whenComplete((ignored, error) -> {
+            if (error != null) {
+                log.warn("[OneBotWsTransport] WebSocket 启动失败: {}", rootMessage(error));
+                disconnect();
+            } else {
+                log.info("[OneBotWsTransport] OneBot WS 传输层已就绪");
+            }
+        });
+        return newStartup;
     }
 
     @Override
     public CompletableFuture<Void> disconnect() {
-        CompletableFuture<Void> future = new CompletableFuture<>();
-        try {
-            wsManager.closeConnection(API_SOCKET_ID);
-            wsManager.closeConnection(EVENT_SOCKET_ID);
-            log.info("[OneBotWsTransport] WS 传输层已断开");
-            future.complete(null);
-        } catch (Exception e) {
-            future.completeExceptionally(e);
+        WsClient api;
+        WsClient event;
+        synchronized (lifecycleLock) {
+            closed = true;
+            if (shutdown != null) {
+                return shutdown;
+            }
+            shutdown = new CompletableFuture<>();
+            api = apiClient;
+            event = eventClient;
         }
-        return future;
+        failAllPending("传输层断开连接");
+        if (api == null && event == null) {
+            shutdown.complete(null);
+            return shutdown;
+        }
+        CompletableFuture<Void> apiClosed = api != null ? api.close() : CompletableFuture.completedFuture(null);
+        CompletableFuture<Void> eventClosed = event != null ? event.close() : CompletableFuture.completedFuture(null);
+        apiClosed.thenCombine(eventClosed, (left, right) -> (Void) null)
+                .whenComplete((ignored, error) -> {
+                    if (error == null) {
+                        log.info("[OneBotWsTransport] OneBot WS 传输层已断开");
+                        shutdown.complete(null);
+                    } else {
+                        log.warn("[OneBotWsTransport] 关闭连接时发生错误: {}", rootMessage(error));
+                        shutdown.completeExceptionally(error);
+                    }
+                });
+        return shutdown;
     }
 
     @Override
     public String sendApiRequest(String action, Map<String, Object> params) {
-        String requestJson = buildRequestJson(action, params);
-        String echo = extractEcho(requestJson);
-        try {
-            String result = apiConnector.sendAndReceive(requestJson, echo);
-            if (result != null && !result.isEmpty()) {
-                return result;
+        WsClient api = apiClient;
+        if (closed || api == null || !api.isOpen()) {
+            throw new IllegalStateException("OneBot WebSocket API 尚未连接: action=" + action);
+        }
+
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("action", action);
+        request.put("params", params != null ? params : Map.of());
+        String echo = UUID.randomUUID().toString();
+        request.put("echo", echo);
+        String requestJson = jsonCodec.toJson(request);
+
+        CompletableFuture<String> response = new CompletableFuture<>();
+        PendingRequest pending = new PendingRequest(response);
+        pendingRequests.put(echo, pending);
+        response.whenComplete((ignored, error) -> pendingRequests.remove(echo, pending));
+
+        api.send(requestJson).whenComplete((ignored, error) -> {
+            if (error != null) {
+                Throwable cause = unwrap(error);
+                pendingRequests.remove(echo, pending);
+                response.completeExceptionally(new RuntimeException(
+                        "发送 OneBot API 请求失败: action=" + action + ", " + cause.getMessage(), cause));
             }
-            // 空响应：超时总是先于 onFailure 到达，无法在 sendAndReceive 层区分
-            //   A. 连接已断但 onFailure 尚未触发
-            //   B. 连接正常但服务端响应慢
-            // 短暂等待 onFailure 信号来区分这两种情况
-            log.debug("[OneBotWsTransport] 请求返回空响应，等待连接状态明确: action={}", action);
-            return handleEmptyResponse(action, params);
-        } catch (ConnectionLostException e) {
-            // onFailure 先于超时到达（理想路径，保留）
-            log.debug("[OneBotWsTransport] 请求因断联失败，等待重连后重试: action={}", action);
-            return waitForReconnectAndRetry(action, params);
-        }
-    }
+        });
 
-    /**
-     * 处理空响应：短暂等待 onFailure 信号来区分真断联和真超时。
-     * <p>
-     * 等待一个短窗口（500ms）让 onFailure 有机会设置 reconnectLatch：
-     * - 窗口内重连完成 → 立即重试
-     * - 窗口内 onFailure 触发但重连未完成 → 继续等待
-     * - 窗口内无事发生且连接标记为健康 → 真正的服务端超时，抛异常让业务层重试
-     */
-    private String handleEmptyResponse(String action, Map<String, Object> params) {
         try {
-            // 短窗口：给 onFailure 触发 + onOpen 重连的机会
-            if (reconnectLatch.await(500, TimeUnit.MILLISECONDS)) {
-                log.debug("[OneBotWsTransport] 重连已完成，重试请求: action={}", action);
-                return buildAndSend(action, params);
+            // orTimeout 是对响应完成阶段的期限约束，不会在超时后替调用方重发请求。
+            return response.orTimeout(Math.max(1, properties.getWsTimeout()), TimeUnit.MILLISECONDS).join();
+        } catch (CompletionException e) {
+            Throwable cause = unwrap(e);
+            if (cause instanceof TimeoutException) {
+                throw new RuntimeException("OneBot API 请求超时: action=" + action, cause);
             }
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("等待重连被中断: action=" + action, ie);
-        }
-
-        // 500ms 后检查是否至少已触发 onFailure
-        if (reconnectLatch.getCount() > 0) {
-            log.debug("[OneBotWsTransport] 重连进行中，等待完成: action={}", action);
-            return waitForReconnectAndRetry(action, params);
-        }
-
-        if (!apiConnected.get()) {
-            log.debug("[OneBotWsTransport] 连接已断开，等待重连: action={}", action);
-            return waitForReconnectAndRetry(action, params);
-        }
-
-        // 连接正常 → 真正的服务端超时，抛异常让业务层 executeWithRetry 处理
-        throw new RuntimeException("请求超时（连接正常）: action=" + action);
-    }
-
-    /** 构建请求并发送，不含重试逻辑 */
-    private String buildAndSend(String action, Map<String, Object> params) {
-        String requestJson = buildRequestJson(action, params);
-        String echo = extractEcho(requestJson);
-        return apiConnector.sendAndReceive(requestJson, echo);
-    }
-
-    /** 等待重连完成，然后重试请求 */
-    private String waitForReconnectAndRetry(String action, Map<String, Object> params) {
-        try {
-            int waitSeconds = properties.getWsReconnectWaitSeconds();
-            if (reconnectLatch.await(waitSeconds, TimeUnit.SECONDS)) {
-                log.debug("[OneBotWsTransport] 重连完成，重试请求: action={}", action);
-                return buildAndSend(action, params);
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
             }
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
+            throw new RuntimeException("OneBot API 请求失败: action=" + action + ", " + cause.getMessage(), cause);
         }
-        throw new RuntimeException("重连超时或中断，请求失败: action=" + action);
     }
 
     @Override
@@ -181,167 +166,144 @@ public class OneBotWsTransport implements OneBotTransport {
 
     @Override
     public boolean isConnected() {
-        return apiConnected.get();
+        WsClient api = apiClient;
+        WsClient event = eventClient;
+        return !closed && api != null && event != null && api.isOpen() && event.isOpen();
     }
 
-    // ==================== 连接管理 ====================
-
-    private void startApiSession() {
-        Request request = new Request.Builder()
-                .url(properties.getWsUrl() + "/api")
-                .addHeader("Authorization", "Bearer " + properties.getToken())
-                .build();
-
-        ApiWsListener listener = new ApiWsListener();
-        apiConnector = new YuniWebSocketConnector(request, listener, wsManager.getSharedClient());
-        apiConnector.setTimeOutInterval(properties.getWsTimeout());
-        apiConnector.setHeartBeatInterval(properties.getWsHeartbeatInterval());
-        wsManager.startNewConnection(API_SOCKET_ID, apiConnector);
-    }
-
-    private void startEventSession() {
-        Request request = new Request.Builder()
-                .url(properties.getWsUrl() + "/event")
-                .addHeader("Authorization", "Bearer " + properties.getToken())
-                .build();
-
-        EventWsListener listener = new EventWsListener();
-        YuniWebSocketConnector eventConnector = new YuniWebSocketConnector(request, listener, wsManager.getSharedClient());
-        eventConnector.setTimeOutInterval(properties.getWsTimeout());
-        eventConnector.setHeartBeatInterval(properties.getWsHeartbeatInterval());
-        wsManager.startNewConnection(EVENT_SOCKET_ID, eventConnector);
-    }
-
-    // ==================== 请求构建 ====================
-
-    private String buildRequestJson(String action, Map<String, Object> params) {
-        Map<String, Object> request = new LinkedHashMap<>();
-        request.put("action", action);
-        request.put("params", params != null ? params : Map.of());
-        request.put("echo", java.util.UUID.randomUUID().toString());
-        return jsonCodec.toJson(request);
-    }
-
-    private String extractEcho(String requestJson) {
+    @Override
+    public void close() {
         try {
-            Map<String, Object> map = jsonCodec.fromJson(requestJson, Map.class);
-            return (String) map.get("echo");
+            disconnect().get(5, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            log.warn("[OneBotWsTransport] 等待关闭超时");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
-            return "";
+            log.warn("[OneBotWsTransport] 关闭失败: {}", e.getMessage());
         }
     }
 
-    // ==================== WebSocket 监听器 ====================
+    private WsClientSettings settings(String path) {
+        WsClientSettings.Builder builder = WsClientSettings.builder(properties.getWsUrl() + path)
+                .pingInterval(Duration.ofMillis(Math.max(1, properties.getWsHeartbeatInterval())))
+                .startupTimeout(Duration.ofSeconds(Math.max(1, properties.getWsReconnectWaitSeconds())))
+                .reconnectInitialDelay(Duration.ofMillis(Math.min(500,
+                        Math.max(1, properties.getWsReconnectWaitSeconds() * 1000L))))
+                .reconnectMaxDelay(Duration.ofSeconds(Math.max(1, properties.getWsReconnectWaitSeconds())));
+        String token = properties.getToken();
+        if (token != null && !token.isBlank()) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return builder.build();
+    }
 
-    /**
-     * /api 连接监听器：处理 API 响应，完成等待的 future。
-     * 断联时立即失败所有 pending 请求，避免调用方空等超时。
-     * 重连成功后释放信号锁，允许等待中的重试请求继续。
-     */
-    private class ApiWsListener implements YuniBusinessProxyListener {
+    private void failAllPending(String reason) {
+        pendingRequests.forEach((echo, pending) -> {
+            if (pendingRequests.remove(echo, pending)) {
+                pending.response.completeExceptionally(new RuntimeException(reason + ", echo=" + echo));
+            }
+        });
+    }
+
+    private static Throwable unwrap(Throwable error) {
+        Throwable current = error;
+        while ((current instanceof CompletionException || current instanceof java.util.concurrent.ExecutionException)
+                && current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current;
+    }
+
+    private static String rootMessage(Throwable error) {
+        Throwable cause = unwrap(error);
+        return cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+    }
+
+    private final class ApiListener implements WsClientListener {
 
         @Override
-        public void onOpen(@NotNull WebSocket webSocket, @NotNull Response response) {
-            log.info("[OneBotWsTransport] /api 连接建立成功");
-            apiConnected.set(true);
-            // 释放所有等待重连的 sendApiRequest 调用
-            reconnectLatch.countDown();
+        public void onOpen(WsClient client) {
+            log.info("[OneBotWsTransport] /api 连接已打开");
         }
 
         @Override
-        public void onMessage(@NotNull WebSocket webSocket, @NotNull String text) {
+        public void onText(WsClient client, String text) {
             try {
-                Map<String, Object> responseMap = jsonCodec.fromJson(text, Map.class);
-                String echo = (String) responseMap.get("echo");
-                if (echo != null) {
-                    WsRequestModel requestModel = apiConnector.getRequestModelMap().remove(echo);
-                    if (requestModel != null) {
-                        Integer retcode = (Integer) responseMap.get("retcode");
-                        if (retcode != null && retcode == 0) {
-                            // 返回完整响应 JSON，保持与 HTTP 传输层一致
-                            // OneBotBot 统一通过 extractResponseData 解析
-                            requestModel.getFuture().complete(text);
-                        } else {
-                            requestModel.getFuture().completeExceptionally(
-                                    new RuntimeException("OneBot API 返回错误: retcode=" + retcode));
-                        }
-                    }
+                Map<?, ?> response = jsonCodec.fromJson(text, Map.class);
+                Object echoValue = response.get("echo");
+                if (echoValue == null) {
+                    log.debug("[OneBotWsTransport] /api 收到无 echo 的文本，已忽略");
+                    return;
+                }
+                PendingRequest pending = pendingRequests.remove(String.valueOf(echoValue));
+                if (pending == null) {
+                    log.debug("[OneBotWsTransport] 收到没有等待者的 API 响应: echo={}", echoValue);
+                    return;
+                }
+                int retcode = response.get("retcode") instanceof Number number ? number.intValue() : -1;
+                if (retcode == 0) {
+                    pending.response.complete(text);
+                } else {
+                    pending.response.completeExceptionally(new RuntimeException(
+                            "OneBot API 返回错误: status=" + response.get("status") + ", retcode=" + retcode));
                 }
             } catch (Exception e) {
-                log.warn("[OneBotWsTransport] /api 消息解析失败: {}", text, e);
+                log.warn("[OneBotWsTransport] /api 响应解析失败: {}", e.getMessage());
             }
         }
 
         @Override
-        public void onMessage(@NotNull WebSocket webSocket, @NotNull ByteString bytes) {
-            log.info("[OneBotWsTransport] /api 收到二进制消息: {}", bytes);
+        public void onClosed(WsClient client, int code, String reason) {
+            log.info("[OneBotWsTransport] /api 连接已关闭: code={}, reason={}", code, reason);
+            failAllPending("OneBot API 连接已关闭: code=" + code);
         }
 
         @Override
-        public void onClosing(@NotNull WebSocket webSocket, int code, @NotNull String reason) {
-            log.info("[OneBotWsTransport] /api 连接即将关闭: code={} reason={}", code, reason);
-        }
-
-        @Override
-        public void onClosed(@NotNull WebSocket webSocket, int code, @NotNull String reason) {
-            log.info("[OneBotWsTransport] /api 连接已关闭");
-            apiConnected.set(false);
-            // 立即失败所有等待中的请求
-            apiConnector.failAllPending("connection closed, code=" + code);
-        }
-
-        @Override
-        public void onFailure(@NotNull WebSocket webSocket, @NotNull Throwable t, @Nullable Response response) {
-            log.error("[OneBotWsTransport] /api 连接错误: {}: {}", t.getClass().getSimpleName(), t.getMessage());
-            apiConnected.set(false);
-            // 立即失败所有等待中的请求，避免它们空等超时
-            apiConnector.failAllPending("connection failure: " + t.getMessage());
-            // 为下一轮重连准备新的锁
-            reconnectLatch = new CountDownLatch(1);
-            wsManager.restartConnection(API_SOCKET_ID);
+        public void onFailure(WsClient client, Throwable cause) {
+            log.warn("[OneBotWsTransport] /api 连接失败: {}", rootMessage(cause));
+            failAllPending("OneBot API 连接失败: " + rootMessage(cause));
         }
     }
 
-    /**
-     * /event 连接监听器：接收事件推送，转发给回调
-     */
-    private class EventWsListener implements YuniBusinessProxyListener {
+    private final class EventListener implements WsClientListener {
 
         @Override
-        public void onOpen(@NotNull WebSocket webSocket, @NotNull Response response) {
-            log.info("[OneBotWsTransport] /event 连接建立成功");
+        public void onOpen(WsClient client) {
+            log.info("[OneBotWsTransport] /event 连接已打开");
         }
 
         @Override
-        public void onMessage(@NotNull WebSocket webSocket, @NotNull String text) {
-            if (eventCallback != null) {
-                try {
-                    eventCallback.accept(text);
-                } catch (Exception e) {
-                    log.error("[OneBotWsTransport] 事件处理异常", e);
-                }
+        public void onText(WsClient client, String text) {
+            Consumer<String> callback = eventCallback;
+            if (callback == null) {
+                log.debug("[OneBotWsTransport] 尚未注册事件回调，已丢弃一条事件文本");
+                return;
+            }
+            try {
+                callback.accept(text);
+            } catch (Exception e) {
+                log.error("[OneBotWsTransport] 事件回调异常", e);
             }
         }
 
         @Override
-        public void onMessage(@NotNull WebSocket webSocket, @NotNull ByteString bytes) {
-            log.info("[OneBotWsTransport] /event 收到二进制消息: {}", bytes);
+        public void onClosed(WsClient client, int code, String reason) {
+            log.info("[OneBotWsTransport] /event 连接已关闭: code={}, reason={}", code, reason);
         }
 
         @Override
-        public void onClosing(@NotNull WebSocket webSocket, int code, @NotNull String reason) {
-            log.info("[OneBotWsTransport] /event 连接即将关闭: code={} reason={}", code, reason);
+        public void onFailure(WsClient client, Throwable cause) {
+            log.warn("[OneBotWsTransport] /event 连接失败: {}", rootMessage(cause));
         }
+    }
 
-        @Override
-        public void onClosed(@NotNull WebSocket webSocket, int code, @NotNull String reason) {
-            log.info("[OneBotWsTransport] /event 连接已关闭");
-        }
+    private static final class PendingRequest {
 
-        @Override
-        public void onFailure(@NotNull WebSocket webSocket, @NotNull Throwable t, @Nullable Response response) {
-            log.warn("[OneBotWsTransport] /event 连接错误: {}: {}", t.getClass().getSimpleName(), t.getMessage());
-            wsManager.restartConnection(EVENT_SOCKET_ID);
+        private final CompletableFuture<String> response;
+
+        private PendingRequest(CompletableFuture<String> response) {
+            this.response = response;
         }
     }
 }

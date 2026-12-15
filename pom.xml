@@ -44,6 +44,7 @@
         <module>yuni-plugin</module>
         <module>yuni-permission</module>
         <module>yuni-core</module>
+        <module>yuni-runtime</module>
         <module>yuni-application</module>
         <module>yuni-contact</module>
     </modules>

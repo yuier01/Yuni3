@@ -30,6 +30,11 @@
             <artifactId>yuni-event</artifactId>
             <version>0.1.0</version>
         </dependency>
+        <dependency>
+            <groupId>com.yuier.yuni</groupId>
+            <artifactId>yuni-runtime</artifactId>
+            <version>0.1.0</version>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -46,6 +51,11 @@
                     <artifactId>junit-vintage-engine</artifactId>
                 </exclusion>
             </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>mockwebserver</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 
