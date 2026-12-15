@@ -247,8 +247,13 @@ public final class BotEventIngress implements AutoCloseable {
                 iterator.remove();
             }
             String digest = digest(rawJson);
-            if (recentPayloads.containsKey(digest)) {
-                return true;
+            Long lastSeen = recentPayloads.get(digest);
+            if (lastSeen != null) {
+                if (now - lastSeen <= windowNanos) {
+                    recentPayloads.put(digest, now);
+                    return true;
+                }
+                recentPayloads.remove(digest);
             }
             recentPayloads.put(digest, now);
             while (recentPayloads.size() > dedupeCapacity) {
