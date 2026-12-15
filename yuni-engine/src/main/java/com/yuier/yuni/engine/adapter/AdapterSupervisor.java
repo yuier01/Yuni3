@@ -573,7 +573,8 @@ public final class AdapterSupervisor {
     private Candidate prepare(AdapterProvider provider, AdapterInstanceSpec spec, AdapterEventGate gate) {
         YuniBot bot;
         DefaultAdapterInstanceContext instanceContext =
-                new DefaultAdapterInstanceContext(spec.botKey(), capabilityRegistry());
+                new DefaultAdapterInstanceContext(spec.botKey(), capabilityRegistry(),
+                        artifactRegistry == null ? null : artifactRegistry.hostServices());
         try {
             bot = provider.createBot(spec.botKey(), spec.configuration(), instanceContext);
         } catch (RuntimeException error) {

@@ -50,7 +50,17 @@ public final class OneBotArtifactProvider implements AdapterProvider {
     @Override
     public YuniBot createBot(BotKey botKey, Map<String, Object> configuration,
                              AdapterInstanceContext instanceContext) {
-        YuniBot bot = createBot(botKey, configuration);
+        Objects.requireNonNull(configuration, "configuration");
+        Object mode = configuration.get("mode");
+        Object url = configuration.get("url");
+        boolean useHttp = (mode != null && "http".equalsIgnoreCase(mode.toString()))
+                || (mode == null && url != null && url.toString().startsWith("http://"))
+                || (mode == null && url != null && url.toString().startsWith("https://"));
+        Map<String, Object> transferConfig = new LinkedHashMap<>(configuration);
+        transferConfig.remove("mode");
+        YuniBot bot = useHttp
+                ? http.createBot(botKey, transferConfig, instanceContext)
+                : ws.createBot(botKey, transferConfig, instanceContext);
         // 传输和路由由实例作用域持有；disconnect 幂等，模块关闭和资源释放都可调用。
         instanceContext.onClose(bot::disconnect);
         if (bot instanceof MessageSendCapability capability) {

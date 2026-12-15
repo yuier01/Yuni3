@@ -8,6 +8,12 @@ public interface AdapterInstanceContext {
     BotKey botKey();
 
     /**
+     * 获取宿主公开的网络/基础服务。返回的 HTTP 网关受当前实例作用域约束，
+     * 注册的路由自动随实例关闭而注销。
+     */
+    <T> T host(Class<T> type);
+
+    /**
      * 为该实例代际登记一项细粒度能力，代际关闭时自动撤销。
      */
     <T> void registerCapability(Class<T> capabilityType, T capability);

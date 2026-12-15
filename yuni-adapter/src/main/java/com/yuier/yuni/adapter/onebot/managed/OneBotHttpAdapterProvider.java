@@ -11,6 +11,7 @@ import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpEndpointRegistry;
 import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpTransport;
 import com.yuier.yuni.core.bot.AdapterProvider;
 import com.yuier.yuni.core.bot.AdapterHostServices;
+import com.yuier.yuni.core.bot.AdapterInstanceContext;
 import com.yuier.yuni.core.bot.AdapterHttpGateway;
 import com.yuier.yuni.core.bot.SecretRefResolver;
 import com.yuier.yuni.core.util.PolymorphicRegistrationProcessor;
@@ -91,6 +92,18 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
 
     @Override
     public YuniBot createBot(BotKey botKey, Map<String, Object> configuration) {
+        return createBotWithGateway(botKey, configuration, hostGateway);
+    }
+
+    @Override
+    public YuniBot createBot(BotKey botKey, Map<String, Object> configuration,
+                             AdapterInstanceContext instanceContext) {
+        return createBotWithGateway(botKey, configuration,
+                instanceContext.host(AdapterHttpGateway.class));
+    }
+
+    private YuniBot createBotWithGateway(BotKey botKey, Map<String, Object> configuration,
+                                         AdapterHttpGateway gateway) {
         OneBotHttpConfig config;
         try {
             config = objectMapper.convertValue(configuration, OneBotHttpConfig.class);
@@ -116,7 +129,7 @@ public final class OneBotHttpAdapterProvider implements AdapterProvider {
         properties.setMode("http");
         properties.setToken(token);
         properties.getHttp().setUrl(config.url());
-        OneBotHttpTransport transport = new OneBotHttpTransport(properties, botKey, endpoints, hostGateway);
+        OneBotHttpTransport transport = new OneBotHttpTransport(properties, botKey, endpoints, gateway);
         return new OneBotBot(properties, protocolHandler, transport, jsonCodec, botKey.botId());
     }
 

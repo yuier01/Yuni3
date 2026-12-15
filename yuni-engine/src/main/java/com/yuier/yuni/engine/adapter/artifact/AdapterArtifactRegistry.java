@@ -251,6 +251,10 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
         return store.root().getParent();
     }
 
+    public AdapterHostServices hostServices() {
+        return hostServices;
+    }
+
     private void loadInstalled() throws IOException {
         try (Stream<Path> files = Files.list(store.root())) {
             for (Path file : files.filter(path -> path.getFileName().toString().endsWith(".jar")).toList()) {

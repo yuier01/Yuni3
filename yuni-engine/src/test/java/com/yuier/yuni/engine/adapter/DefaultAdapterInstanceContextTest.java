@@ -2,6 +2,9 @@ package com.yuier.yuni.engine.adapter;
 
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.engine.bot.DefaultBotCapabilityRegistry;
+import com.yuier.yuni.core.bot.AdapterHttpGateway;
+import com.yuier.yuni.engine.adapter.AdapterHttpGatewayService;
+import com.yuier.yuni.engine.adapter.SimpleAdapterHostServices;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -41,5 +44,25 @@ class DefaultAdapterInstanceContextTest {
         assertEquals("ok", lease.capability().value());
         context.close();
         assertTrue(registry.find(key, SampleCapability.class).isEmpty());
+    }
+
+    @Test
+    void hostGatewayRoutesAreOwnedByInstanceContext() {
+        AdapterHttpGatewayService gateway = new AdapterHttpGatewayService();
+        AdapterHostServicesHolder holder = new AdapterHostServicesHolder(gateway);
+        DefaultAdapterInstanceContext context = new DefaultAdapterInstanceContext(
+                BotKey.of("onebot", "1"), null, holder.services);
+        AdapterHttpGateway scoped = context.host(AdapterHttpGateway.class);
+        scoped.register("onebot", "1", (body, auth) -> AdapterHttpGateway.Response.noContent());
+        assertTrue(gateway.find("onebot", "1").isPresent());
+        context.close();
+        assertTrue(gateway.find("onebot", "1").isEmpty(), "实例关闭后路由必须自动注销");
+    }
+
+    private static final class AdapterHostServicesHolder {
+        private final SimpleAdapterHostServices services = new SimpleAdapterHostServices();
+        private AdapterHostServicesHolder(AdapterHttpGatewayService gateway) {
+            services.register(AdapterHttpGateway.class, gateway);
+        }
     }
 }
