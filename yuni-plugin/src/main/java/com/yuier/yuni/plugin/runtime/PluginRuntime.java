@@ -83,7 +83,7 @@ import lombok.extern.slf4j.Slf4j;
  * <p>每个 {@link PluginFiber} 持有加载它的 ClassLoader。{@link #unload} 会撤销
  * 该插件的全部 PluginEffect 并把 PluginEffect 计数归零，之后调用方才可以关闭 ClassLoader
  * （{@link #reload} 就是这么做的）。这条约束来自 2026-08 的 P0 事故
- * （插件重载静默失败），见 {@code Notes/技术报告-插件重载静默失败.md}。</p>
+ * （插件重载静默失败），见 {@code Notes/插件系统重构/技术报告-插件重载静默失败.md}。</p>
  *
  * <h2>能力范围</h2>
  * <p>本类已实现：加载单元加载（经 {@code PluginArtifactLoader}）、依赖检查与推进、
