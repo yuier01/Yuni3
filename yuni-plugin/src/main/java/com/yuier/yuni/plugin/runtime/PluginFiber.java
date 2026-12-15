@@ -3,6 +3,8 @@ package com.yuier.yuni.plugin.runtime;
 import com.yuier.yuni.plugin.api.PluginMetadata;
 import com.yuier.yuni.plugin.api.YuniPlugin;
 import com.yuier.yuni.runtime.module.WorkTracker;
+import com.yuier.yuni.runtime.module.ModuleGeneration;
+import com.yuier.yuni.runtime.module.ModuleState;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -83,6 +85,12 @@ public final class PluginFiber {
     /** 当前状态。 */
     private final AtomicReference<FiberState> state = new AtomicReference<>(FiberState.PENDING);
 
+    /**
+     * 运行时代际；设置后 getState() 以 ModuleHost 状态为准。字段保留的旧状态机
+     * 仅供没有绑定宿主代际的独立单元测试使用。
+     */
+    private volatile ModuleGeneration moduleGeneration;
+
     /** 未满足的依赖服务类型；仅 PENDING 状态有意义。 */
     private final List<Class<?>> pendingDependencies = new CopyOnWriteArrayList<>();
 
@@ -153,6 +161,20 @@ public final class PluginFiber {
      * @return 状态枚举
      */
     public FiberState getState() {
+        ModuleGeneration generation = moduleGeneration;
+        if (generation != null) {
+            if (disposed && generation.state() == ModuleState.FAILED) {
+                return FiberState.DISPOSED;
+            }
+            return switch (generation.state()) {
+                case CREATED -> FiberState.PENDING;
+                case STARTING, READY -> FiberState.LOADING;
+                case ACTIVE -> FiberState.ACTIVE;
+                case DRAINING -> FiberState.UNLOADING;
+                case STOPPED -> FiberState.DISPOSED;
+                case FAILED -> FiberState.FAILED;
+            };
+        }
         return state.get();
     }
 
@@ -164,7 +186,15 @@ public final class PluginFiber {
      * @return 可服务返回 {@code true}
      */
     public boolean isServiceable() {
-        return state.get().isServiceable();
+        return getState().isServiceable();
+    }
+
+    void bindGeneration(ModuleGeneration generation) {
+        this.moduleGeneration = generation;
+    }
+
+    ModuleGeneration getModuleGeneration() {
+        return moduleGeneration;
     }
 
     void bindWorkTracker(WorkTracker tracker) {
@@ -225,6 +255,10 @@ public final class PluginFiber {
         }
         failureCause.set(cause);
         return true;
+    }
+
+    void recordGenerationFailure(Throwable cause) {
+        failureCause.set(cause);
     }
 
     /**
@@ -302,7 +336,9 @@ public final class PluginFiber {
             return List.of();
         }
         disposed = true;
-        state.set(FiberState.UNLOADING);
+        if (moduleGeneration == null) {
+            state.set(FiberState.UNLOADING);
+        }
 
         List<String> failures = new ArrayList<>();
 
@@ -311,7 +347,9 @@ public final class PluginFiber {
             failures.add("[" + getId() + "] " + failure);
         }
 
-        state.set(FiberState.DISPOSED);
+        if (moduleGeneration == null) {
+            state.set(FiberState.DISPOSED);
+        }
         return Collections.unmodifiableList(failures);
     }
 
@@ -346,7 +384,7 @@ public final class PluginFiber {
      * @return 形如 {@code "fortune/Fortune[ACTIVE, effects=3]"}
      */
     public String describe() {
-        return getId() + "[" + state.get().getDisplayName()
+        return getId() + "[" + getState().getDisplayName()
                 + ", effects=" + getEffectCount() + "]";
     }
 

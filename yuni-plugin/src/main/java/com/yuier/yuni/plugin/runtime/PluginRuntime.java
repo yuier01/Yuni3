@@ -289,6 +289,11 @@ public final class PluginRuntime {
         fibers.add(fiber);
         Path dataDir = artifact.getDataDir();
         pluginDataDirs.put(id, dataDir);
+        PluginFiberModule module = new PluginFiberModule(this, fiber, dataDir);
+        ModuleGeneration generation = moduleHost.create(
+                new ModuleDescriptor("plugin:" + id, "loaded"), ignored -> module);
+        fiber.bindGeneration(generation);
+        generations.put(id, new PluginGeneration(generation, module));
 
         // 当依赖未就绪时，先停下来直接返回，待后续流程反复推进
         List<Class<?>> missing = missingDependencies(requiredServices);
@@ -301,8 +306,8 @@ public final class PluginRuntime {
             return fiber;
         }
 
-        // apply
-        applyTo(fiber, dataDir);
+        // 生命周期由 ModuleHost 驱动；apply 在 PluginFiberModule.start 中执行
+        activateManaged(fiber);
         return fiber;
     }
     /**
@@ -319,89 +324,31 @@ public final class PluginRuntime {
     }
 
     /**
-     * 执行插件的 {@code apply}，并把 Fiber 推进到 ACTIVE。
-     *
-     * <p>返回 {@code false} 不是异常路径，而是三种正常结果之一：</p>
-     * <ul>
-     *   <li>Fiber 已被其他线程接管（并发 {@link #tryActivate} 只有一个赢家）；</li>
-     *   <li>抢占成功后、apply 之前就被卸载（登记表已封存）；</li>
-     *   <li>apply 正常返回，但期间 Fiber 被卸载，{@code LOADING → ACTIVE} 的 CAS 失败。</li>
-     * </ul>
-     *
-     * @param fiber   目标 Fiber，必须仍处于 PENDING
-     * @param dataDir 插件资源目录；可为 {@code null}
-     * @return 成功转为 ACTIVE 返回 {@code true}
+     * 在 ModuleHost 已启动的候选代际中执行插件 apply 和失败回滚。
+     * 状态迁移、并发互斥和失败代际清理由 ModuleHost 负责，本方法只保留插件领域语义。
      */
-    private boolean applyTo(PluginFiber fiber, Path dataDir) {
-        /*
-         * 用 CAS 抢占 PENDING → LOADING。
-         *
-         * 这里曾写成「先检查 getEffects().isSealed()，再 markLoading()」，那是
-         * check-then-act：两个并发 tryActivate 都能通过检查，于是同一个插件被
-         * apply 两次（监听器、定时任务、数据库连接全部重复注册）。
-         * 现在只有一个线程能拿到执行权。
-         */
-        if (!fiber.tryBeginLoading()) {
-            // 已被其他线程接管，或已离开 PENDING。并发 tryActivate 是合法路径，
-            // 因此这里不是错误，静默放弃即可。
-            return false;
-        }
-
-        /*
-         * 抢占成功后仍要复查封存标志：卸载可能恰好发生在「抢占成功」与「开始 apply」  -- 这是大肥鱼说的，虽然我不知道是否真的会有这种极端情况，但再加一层判断也没什么
-         * 之间。此时登记表已封存，继续 apply 会让插件注册的一切被就地撤销——
-         * 插件作者看到的是「代码跑了但什么也没生效」，很难排查，因此直接放弃。
-         */
+    boolean applyManaged(PluginFiber fiber, Path dataDir) {
         if (fiber.getEffects().isSealed()) {
             return false;
         }
-
         PluginContext ctx = PluginContext.forFiber(
                 fiber, services, registry, taskManager, dataDir, jsonCodec);
-        // 让上下文能回调运行时（作用域查询、管理接口）
         ctx.bindRuntime(this);
-
         try {
             PluginExecutionContext.run(fiber, () -> fiber.getPlugin().apply(ctx));
-            if (fiber.tryMarkActive()) {
-                log.info("插件已加载: {} | 贡献能力 {}",
-                        LogStringUtil.buildBrightBlueLog(fiber.getId()), registry.kindsOf(fiber));
-                registerGeneration(fiber);
-                return true;
-            }
-
-            /*
-             * apply 期间 Fiber 被卸载：状态已不在 LOADING，CAS 拒绝把它回写成 ACTIVE。
-             * 必须回滚已建立的 PluginEffect，否则会留下「插件已卸载但监听器还在」的悬挂引用。
-             * dispose() 可能已经撤过一遍，rollbackEffects 是幂等的（封存 CAS 兜底）。
-             */
-            List<String> rollbackFailures = fiber.rollbackEffects();
-            log.warn("插件 {} 在 apply 期间被卸载，已放弃激活{}", fiber.getId(),
-                    rollbackFailures.isEmpty() ? "" : "（回滚失败: " + rollbackFailures + "）");
-            return false;
+            return true;
         } catch (Throwable t) {
-            // 必须捕获 Throwable：类加载失败抛的是 Error，
-            // 只 catch Exception 会让插件静默消失（2026-08 P0 事故的教训）
-            boolean marked = fiber.tryMarkFailed(t);
-            if (marked) {
-                log.error("插件 {} 加载失败，已回滚其 PluginEffect",
+            // 必须捕获 Throwable：类加载失败抛的是 Error，只 catch Exception 会让插件静默消失
+            fiber.recordGenerationFailure(t);
+            log.error("插件 {} 加载失败，已回滚其 PluginEffect",
                     LogStringUtil.buildBrightRedLog(fiber.getId()), t);
-            } else {
-                log.warn("插件 {} 加载失败，但期间已被卸载，状态不再改为 FAILED", fiber.getId(), t);
-            }
-
-            // 回滚：撤销已建立的 PluginEffect，避免「标记为失败但监听器仍在工作」。
-            // 用 rollbackEffects 而非 dispose——后者会把状态改成 DISPOSED，
-            // 使这次失败在管理端与 reportFailedPlugins() 中消失。
             List<String> failures = fiber.rollbackEffects();
             if (!failures.isEmpty()) {
                 log.error("插件 {} 回滚期间有清理失败: {}", fiber.getId(), failures);
             }
-            // 索引保留（状态为 FAILED），以便管理端展示失败插件；调用方可选择移除
             return false;
         }
     }
-
     /**
      * 尝试加载一个此前停在 PENDING 的插件。
      *
@@ -428,12 +375,7 @@ public final class PluginRuntime {
             return false;
         }
         fiber.clearPendingDependencies();
-        /*
-         * 不在这里判状态——applyTo 内部用 PENDING → LOADING 的 CAS 抢占，
-         * 并发调用时只有一个线程能真正执行 apply。上面的 getState() 检查只是
-         * 快速跳过已确定不在 PENDING 的 Fiber，不承担正确性。
-         */
-        return applyTo(fiber, dataDir);
+        return activateManaged(fiber);
     }
 
     /**
@@ -574,24 +516,30 @@ public final class PluginRuntime {
         return failures;
     }
 
-    private void registerGeneration(PluginFiber fiber) {
+    private boolean activateManaged(PluginFiber fiber) {
+        PluginGeneration managed = generations.get(fiber.getId());
+        if (managed == null) {
+            return false;
+        }
         try {
-            PluginFiberModule module = new PluginFiberModule(fiber);
-            ModuleGeneration generation = moduleHost.create(
-                    new ModuleDescriptor("plugin:" + fiber.getId(), "loaded"), ignored -> module);
-            fiber.bindWorkTracker(generation.context().work());
-            generation.start();
-            generation.activate();
-            generations.put(fiber.getId(), new PluginGeneration(generation, module));
+            managed.generation.start();
+            fiber.bindWorkTracker(managed.generation.context().work());
+            managed.generation.activate();
+            log.info("插件已加载: {} | 贡献能力 {}",
+                    LogStringUtil.buildBrightBlueLog(fiber.getId()), registry.kindsOf(fiber));
+            return true;
         } catch (RuntimeException error) {
-            // 极端情况下仍保留旧的直接卸载路径，不阻断已经成功的插件加载。
-            log.error("为插件 {} 创建 ModuleHost 代际失败，卸载将退回 Fiber 直接释放", fiber.getId(), error);
+            return false;
         }
     }
 
     private List<String> disposeFiber(PluginFiber fiber) {
         PluginGeneration managed = generations.remove(fiber.getId());
         if (managed == null) {
+            return fiber.dispose();
+        }
+        if (managed.generation.state() == com.yuier.yuni.runtime.module.ModuleState.FAILED) {
+            // apply 失败路径已经回滚效果；这里保留旧 unload 对 DISPOSED 的语义。
             return fiber.dispose();
         }
         try {
