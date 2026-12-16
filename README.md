@@ -7,15 +7,17 @@
 ├── docs               # 文档
 ├── plugin-repo        # 独立插件项目开发目录
 ├── sql                # 建表 SQL
-├── yuni-adapter       # OneBot 协议适配器（WS/HTTP 传输、OneBot 协议模型、协议→内部事件翻译）
-├── yuni-application   # 启动类模块
-├── yuni-core          # 核心抽象与工具（YuniBot 接口、内部事件模型、消息链、通用工具）
-├── yuni-dependency    # 统一依赖管理模块
-├── yuni-engine        # 系统启动、事件分发、模块协调
-├── yuni-event         # 事件匹配引擎（命令探测、正则匹配、通知/请求事件匹配）
-├── yuni-permission    # 用户权限管理
-├── yuni-plugin        # 插件系统实现（热加载、启停管理）
-└── yuni-webapi        # 提供网络接口
+├── adapter          # OneBot 协议适配器（WS/HTTP 传输、OneBot 协议模型、协议→内部事件翻译）
+├── application      # 启动类模块
+├── contact          # 联系人管理
+├── core             # 核心抽象与工具（YuniBot 接口、内部事件模型、消息链、通用工具）
+├── dependency       # 统一依赖管理模块
+├── engine           # 系统启动、事件分发、模块协调
+├── event            # 事件匹配引擎（命令探测、正则匹配、通知/请求事件匹配）
+├── module-runtime   # 模块运行时基础设施（模块生命周期、类加载、WebSocket 传输）
+├── permission       # 用户权限管理
+├── plugin           # 插件系统实现（热加载、启停管理）
+└── webapi           # 提供网络接口
 ```
 
 ## 流程图

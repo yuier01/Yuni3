@@ -36,17 +36,17 @@
 
     <!-- 子模块 -->
     <modules>
-        <module>yuni-dependency</module>
-        <module>yuni-engine</module>
-        <module>yuni-adapter</module>
-        <module>yuni-webapi</module>
-        <module>yuni-event</module>
-        <module>yuni-plugin</module>
-        <module>yuni-permission</module>
-        <module>yuni-core</module>
-        <module>yuni-runtime</module>
-        <module>yuni-application</module>
-        <module>yuni-contact</module>
+        <module>dependency</module>
+        <module>engine</module>
+        <module>adapter</module>
+        <module>webapi</module>
+        <module>event</module>
+        <module>plugin</module>
+        <module>permission</module>
+        <module>core</module>
+        <module>module-runtime</module>
+        <module>application</module>
+        <module>contact</module>
     </modules>
 
     <!-- 统一 Java 与 maven 属性 -->
@@ -67,7 +67,7 @@
         <dependencies>
             <dependency>
                 <groupId>com.yuier.yuni</groupId>
-                <artifactId>yuni-dependency</artifactId>
+                <artifactId>dependency</artifactId>
                 <version>0.1.0</version>
                 <type>pom</type>  <!-- 依赖本身是个 pom -->
                 <scope>import</scope>

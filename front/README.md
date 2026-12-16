@@ -1,6 +1,6 @@
 # Yuni 管理控制台
 
-Yuni3 的 Web 管理面板。它直接调用 `yuni-webapi` 的 `/admin/**` 接口和 `/ws/chat` 实时通道，不维护第二套业务状态。
+Yuni3 的 Web 管理面板。它直接调用 `webapi` 的 `/admin/**` 接口和 `/ws/chat` 实时通道，不维护第二套业务状态。
 
 ## 技术栈
 

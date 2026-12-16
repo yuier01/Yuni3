@@ -4,7 +4,17 @@ on:
   push:
     branches: [master]
     paths:
-      - 'yuni-*/**'
+      - 'adapter/**'
+      - 'application/**'
+      - 'contact/**'
+      - 'core/**'
+      - 'dependency/**'
+      - 'engine/**'
+      - 'event/**'
+      - 'module-runtime/**'
+      - 'permission/**'
+      - 'plugin/**'
+      - 'webapi/**'
       - 'front/**'
       - 'pom.xml'
       - 'Dockerfile'
@@ -51,13 +61,13 @@ jobs:
           cache: maven
 
       - name: Build OneBot adapter artifact
-        run: mvn -B -ntp -q -pl yuni-adapter -am -DskipTests package
+        run: mvn -B -ntp -q -pl adapter -am -DskipTests package
 
       - name: Upload OneBot adapter artifact
         uses: actions/upload-artifact@v4
         with:
           name: onebot-adapter-${{ github.sha }}
-          path: yuni-adapter/target/yuni-adapter.jar
+          path: adapter/target/adapter.jar
           if-no-files-found: error
 
       # -- 推送到 Docker Hub --

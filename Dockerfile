@@ -9,19 +9,20 @@ FROM maven:3.9-eclipse-temurin-21-alpine AS builder
 WORKDIR /build
 
 COPY pom.xml .
-COPY yuni-dependency/pom.xml yuni-dependency/
-COPY yuni-core/pom.xml yuni-core/
-COPY yuni-event/pom.xml yuni-event/
-COPY yuni-adapter/pom.xml yuni-adapter/
-COPY yuni-plugin/pom.xml yuni-plugin/
-COPY yuni-permission/pom.xml yuni-permission/
-COPY yuni-engine/pom.xml yuni-engine/
-COPY yuni-webapi/pom.xml yuni-webapi/
-COPY yuni-application/pom.xml yuni-application/
-COPY yuni-contact/pom.xml yuni-contact/
+COPY dependency/pom.xml dependency/
+COPY core/pom.xml core/
+COPY event/pom.xml event/
+COPY module-runtime/pom.xml module-runtime/
+COPY adapter/pom.xml adapter/
+COPY plugin/pom.xml plugin/
+COPY permission/pom.xml permission/
+COPY engine/pom.xml engine/
+COPY webapi/pom.xml webapi/
+COPY application/pom.xml application/
+COPY contact/pom.xml contact/
 
 COPY . .
-RUN mvn clean package -pl yuni-application,yuni-adapter -am -DskipTests -q
+RUN mvn clean package -pl application,adapter -am -DskipTests -q
 
 # ===== Stage 3: Runtime =====
 FROM eclipse-temurin:21-jre-alpine
@@ -39,9 +40,9 @@ RUN mkdir -p /app/config /app/data /app/logs /app/plugins /app/log /app/adapter 
  && printf 'port 11452\nbind 127.0.0.1\nprotected-mode yes\ndaemonize no\ndir /data\ndbfilename dump.rdb\nappendonly yes\nappendfilename "appendonly.aof"\nappendfsync everysec\nsave 60 1000\ninclude /run/redis-auth.conf\n' > /etc/redis.conf
 
 # ---- 复制构建产物 ----
-COPY --from=builder /build/yuni-application/target/yuni-app.jar /app/yuni-app.jar
+COPY --from=builder /build/application/target/yuni-app.jar /app/yuni-app.jar
 # OneBot 已不是宿主编译依赖；放在非扫描目录作为可安装制品随镜像提供。
-COPY --from=builder /build/yuni-adapter/target/yuni-adapter.jar /app/bundled-adapters/onebot.jar
+COPY --from=builder /build/adapter/target/adapter.jar /app/bundled-adapters/onebot.jar
 COPY --from=frontend-builder /frontend/dist/ /app/static/
 COPY sql/ /app/sql/
 
