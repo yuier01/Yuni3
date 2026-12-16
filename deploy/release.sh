@@ -4,8 +4,21 @@ set -Eeuo pipefail
 
 readonly HOST_IMAGE="${1:-}"
 readonly ADAPTER_IMAGE="${2:-}"
-readonly DEPLOY_DIR="/srv/docker/yuni"
-readonly CONTAINER="yuni3"
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$DEPLOY_DIR/config/release.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$DEPLOY_DIR/config/release.env"
+  set +a
+fi
+readonly DEPLOY_DIR
+readonly CONTAINER="${YUNI_CONTAINER:-yuni3}"
+readonly HTTP_PORT="${YUNI_HTTP_PORT:-11451}"
+readonly PLUGIN_PORT="${YUNI_PLUGIN_PORT:-}"
+readonly JAVA_OPTS_VALUE="${YUNI_JAVA_OPTS:-}"
+readonly HTTP_PROXY_VALUE="${YUNI_HTTP_PROXY:-}"
+readonly HTTPS_PROXY_VALUE="${YUNI_HTTPS_PROXY:-}"
+readonly NO_PROXY_VALUE="${YUNI_NO_PROXY:-localhost,127.0.0.1}"
 readonly LOG_DIR="$DEPLOY_DIR/deploy"
 readonly LOCK_FILE="$LOG_DIR/release.lock"
 readonly ADAPTER_FILE="$DEPLOY_DIR/adapter/onebot.jar"
@@ -29,20 +42,24 @@ trap cleanup EXIT
 start_container() {
   local image="$1"
   local env_args=()
-  if [[ -f "$DEPLOY_DIR/config/admin.env" ]]; then env_args=(--env-file "$DEPLOY_DIR/config/admin.env"); fi
+  local port_args=(-p "$HTTP_PORT:80")
+  if [[ -n "$PLUGIN_PORT" ]]; then port_args+=(-p "$PLUGIN_PORT:3005"); fi
+  if [[ -f "$DEPLOY_DIR/config/admin.env" ]]; then env_args+=(--env-file "$DEPLOY_DIR/config/admin.env"); fi
+  if [[ -f "$DEPLOY_DIR/config/redis.env" ]]; then env_args+=(--env-file "$DEPLOY_DIR/config/redis.env"); fi
+  local runtime_args=()
+  if [[ -n "$JAVA_OPTS_VALUE" ]]; then runtime_args+=(-e "JAVA_OPTS=$JAVA_OPTS_VALUE"); fi
+  if [[ -n "$HTTP_PROXY_VALUE" ]]; then runtime_args+=(-e "HTTP_PROXY=$HTTP_PROXY_VALUE" -e "HTTPS_PROXY=${HTTPS_PROXY_VALUE:-$HTTP_PROXY_VALUE}"); fi
+  runtime_args+=(-e "NO_PROXY=$NO_PROXY_VALUE")
   docker run -d --name "$CONTAINER" --restart always \
-    --network yuni3-net -e SPRING_DATA_REDIS_HOST=yuni3-redis \
-    --env-file "$DEPLOY_DIR/config/redis.env" \
-    -p 11451:80 -p 11533:3005 \
-    -e JAVA_OPTS="-Dhttps.proxyHost=192.168.0.102 -Dhttps.proxyPort=7897 -Dhttp.proxyHost=192.168.0.102 -Dhttp.proxyPort=7897 -DnonProxyHosts=localhost|127.0.0.1|192.168.*|10.*|172.*|175.27.222.170" \
-    -e HTTP_PROXY=http://192.168.0.102:7897 -e HTTPS_PROXY=http://192.168.0.102:7897 \
-    -e NO_PROXY=localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,175.27.222.170 \
+    "${port_args[@]}" \
+    "${runtime_args[@]}" \
     "${env_args[@]}" \
     -v "$DEPLOY_DIR/config:/app/config:ro" \
     -v "$DEPLOY_DIR/data:/app/data" \
     -v "$DEPLOY_DIR/logs:/app/logs" \
     -v "$DEPLOY_DIR/plugins:/app/plugins" \
     -v "$DEPLOY_DIR/adapter:/app/adapter" \
+    -v "$DEPLOY_DIR/redis:/data" \
     -v /etc/localtime:/etc/localtime:ro -v /etc/timezone:/etc/timezone:ro \
     "$image" >/dev/null
 }
@@ -51,7 +68,7 @@ wait_ready() {
   for _ in $(seq 1 90); do
     if [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" != "true" ]]; then sleep 2; continue; fi
     if docker logs "$CONTAINER" 2>&1 | grep -q 'Yuni 启动完毕' \
-        && curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:11451/; then
+        && curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$HTTP_PORT/"; then
       return 0
     fi
     sleep 2
@@ -61,17 +78,6 @@ wait_ready() {
 
 echo "[release] start $STAMP host=$HOST_IMAGE adapter=$ADAPTER_IMAGE"
 docker pull "$HOST_IMAGE"
-# Redis 是独立持久化服务，不随宿主容器重建。
-docker network inspect yuni3-net >/dev/null 2>&1 || docker network create yuni3-net >/dev/null
-if ! docker ps --format '{{.Names}}' | grep -qx yuni3-redis; then
-  docker image inspect redis:8-alpine >/dev/null 2>&1 || docker pull redis:8-alpine >/dev/null
-  docker rm -f yuni3-redis >/dev/null 2>&1 || true
-  docker run -d --name yuni3-redis --restart always --network yuni3-net --network-alias yuni3-redis \
-    -v "$DEPLOY_DIR/redis:/data" \
-    -v "$DEPLOY_DIR/config/redis.conf:/usr/local/etc/redis/redis.conf:ro" \
-    redis:8-alpine redis-server /usr/local/etc/redis/redis.conf >/dev/null
-  echo "[release] started persistent Redis container yuni3-redis"
-fi
 # 仅首次部署用宿主镜像内随版本构建的 OneBot jar 做种子；之后保留已独立安装的
 # 适配器制品，避免每次宿主升级重复写入同版本不同摘要的 jar。
 if [[ ! -s "$ADAPTER_FILE" ]]; then
@@ -97,6 +103,11 @@ if [[ -f "$ADAPTER_FILE.new" ]]; then mv -f "$ADAPTER_FILE.new" "$ADAPTER_FILE";
 if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
   docker stop "$CONTAINER" >/dev/null
   docker rm "$CONTAINER" >/dev/null
+fi
+# 旧版本的独立 Redis 容器会占用同一持久化目录；新镜像内置同版本 Redis 并挂载该目录。
+if docker ps -a --format '{{.Names}}' | grep -qx yuni3-redis; then
+  docker stop yuni3-redis >/dev/null 2>&1 || true
+  docker rm yuni3-redis >/dev/null 2>&1 || true
 fi
 
 if start_container "$HOST_IMAGE" && wait_ready; then

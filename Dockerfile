@@ -26,7 +26,7 @@ RUN mvn clean package -pl yuni-application,yuni-adapter -am -DskipTests -q
 # ===== Stage 3: Runtime =====
 FROM eclipse-temurin:21-jre-alpine
 
-RUN apk add --no-cache nginx supervisor sqlite bash nodejs chromium font-noto-cjk
+RUN apk add --no-cache redis nginx supervisor sqlite bash nodejs chromium font-noto-cjk
 
 # Playwright 的 driver-bundle 自带 glibc Node/Chromium，Alpine 无法执行；
 # 使用 Alpine 的 node + 系统 Chromium，跳过 Playwright 下载浏览器。
@@ -35,7 +35,8 @@ ENV PLAYWRIGHT_NODEJS_PATH=/usr/bin/node \
     YUNI_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium-browser
 
 WORKDIR /app
-RUN mkdir -p /app/config /app/data /app/logs /app/plugins /app/log /app/adapter /app/bundled-adapters
+RUN mkdir -p /app/config /app/data /app/logs /app/plugins /app/log /app/adapter /app/bundled-adapters /data \
+ && printf 'port 11452\nbind 127.0.0.1\nprotected-mode yes\ndaemonize no\ndir /data\ndbfilename dump.rdb\nappendonly yes\nappendfilename "appendonly.aof"\nappendfsync everysec\nsave 60 1000\ninclude /run/redis-auth.conf\n' > /etc/redis.conf
 
 # ---- 复制构建产物 ----
 COPY --from=builder /build/yuni-application/target/yuni-app.jar /app/yuni-app.jar
@@ -80,12 +81,15 @@ RUN printf 'server {\n\
 
 # ---- supervisord ----
 RUN printf '[supervisord]\nnodaemon=true\nlogfile=/app/logs/supervisord.log\nuser=root\n\n'       > /etc/supervisord.conf \
+ && printf '[program:redis]\ncommand=redis-server /etc/redis.conf\nstdout_logfile=/dev/stdout\nstdout_logfile_maxbytes=0\nstderr_logfile=/dev/stderr\nstderr_logfile_maxbytes=0\n\n' >> /etc/supervisord.conf \
  && printf '[program:nginx]\ncommand=nginx -g "daemon off;"\nstdout_logfile=/dev/stdout\nstdout_logfile_maxbytes=0\nstderr_logfile=/dev/stderr\nstderr_logfile_maxbytes=0\n\n' >> /etc/supervisord.conf \
  && printf '[program:yuni]\ncommand=bash -c '"'"'exec java $JAVA_OPTS -jar /app/yuni-app.jar --spring.profiles.active=prod --spring.config.location=./config/application-prod.yml'"'"'\nstdout_logfile=/dev/stdout\nstdout_logfile_maxbytes=0\nstderr_logfile=/dev/stderr\nstderr_logfile_maxbytes=0\n' >> /etc/supervisord.conf
 
 # ---- entrypoint ----
 RUN printf '#!/bin/bash\n\
 set -e\n\
+umask 077\n\
+if [ -n "${SPRING_DATA_REDIS_PASSWORD:-}" ]; then printf "requirepass %%s\\n" "$SPRING_DATA_REDIS_PASSWORD" > /run/redis-auth.conf; else : > /run/redis-auth.conf; fi\n\
 DB_FILE=/app/data/yuni3.db\n\
 echo "[init] 检查数据库文件..."\n\
 if [ ! -f "$DB_FILE" ]; then\n\

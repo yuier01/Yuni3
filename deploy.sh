@@ -148,14 +148,6 @@ fi
 
 echo "[deploy] 从 GitHub Container Registry 拉取镜像 $IMAGE ..."
 docker pull "$IMAGE"
-docker network inspect yuni3-net >/dev/null 2>&1 || docker network create yuni3-net >/dev/null
-if ! docker ps --format '{{.Names}}' | grep -qx yuni3-redis; then
-  docker image inspect redis:8-alpine >/dev/null 2>&1 || docker pull redis:8-alpine >/dev/null
-  docker rm -f yuni3-redis >/dev/null 2>&1 || true
-  docker run -d --name yuni3-redis --restart always --network yuni3-net --network-alias yuni3-redis \
-    -v "$DEPLOY_DIR/redis:/data" -v "$DEPLOY_DIR/config/redis.conf:/usr/local/etc/redis/redis.conf:ro" \
-    redis:8-alpine redis-server /usr/local/etc/redis/redis.conf >/dev/null
-fi
 
 if docker ps -q -f name=yuni3 | grep -q .; then
   echo "[deploy] 停止旧容器..."
@@ -169,8 +161,6 @@ if [ -f "$DEPLOY_DIR/config/admin.env" ]; then ENV_ARGS=(--env-file "$DEPLOY_DIR
 docker run -d \
   --name yuni3 \
   --restart unless-stopped \
-  --network yuni3-net \
-  -e SPRING_DATA_REDIS_HOST=yuni3-redis \
   --env-file "$DEPLOY_DIR/config/redis.env" \
   -p 11451:80 \
   "${ENV_ARGS[@]}" \
@@ -179,6 +169,7 @@ docker run -d \
   -v "$DEPLOY_DIR/logs:/app/logs" \
   -v "$DEPLOY_DIR/plugins:/app/plugins" \
   -v "$DEPLOY_DIR/adapter:/app/adapter" \
+  -v "$DEPLOY_DIR/redis:/data" \
   -v "/etc/localtime:/etc/localtime:ro" \
   -v "/etc/timezone:/etc/timezone:ro" \
   "$IMAGE"
