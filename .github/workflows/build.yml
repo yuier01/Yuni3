@@ -90,3 +90,32 @@ jobs:
           docker build -f Dockerfile.adapter -t ${{ env.ADAPTER_IMAGE }}:latest -t ${{ env.ADAPTER_IMAGE }}:${{ github.sha }} .
           docker push ${{ env.ADAPTER_IMAGE }}:latest
           docker push ${{ env.ADAPTER_IMAGE }}:${{ github.sha }}
+
+      # 只在 master 推送后通知公网 webhook；工作流其他分支只构建镜像。
+      - name: Notify deployment webhook
+        if: github.ref == 'refs/heads/master'
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.YUNI_WEBHOOK_URL }}
+          DEPLOY_WEBHOOK_SECRET: ${{ secrets.YUNI_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          url="${DEPLOY_WEBHOOK_URL:-https://webhook.yuier.com/hooks/deploy-yuni3}"
+          test -n "$DEPLOY_WEBHOOK_SECRET" || { echo "缺少 YUNI_WEBHOOK_SECRET" >&2; exit 1; }
+          host_digest="$(docker image inspect "$BACKUP_IMAGE:${{ github.sha }}" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -F@ -v name="$BACKUP_IMAGE" '$1==name {print $2}' | head -1)"
+          adapter_digest="$(docker image inspect "$ADAPTER_IMAGE:${{ github.sha }}" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -F@ -v name="$ADAPTER_IMAGE" '$1==name {print $2}' | head -1)"
+          test "${host_digest:-}" != "" || { echo "宿主镜像缺少 GHCR digest" >&2; exit 1; }
+          test "${adapter_digest:-}" != "" || { echo "适配器镜像缺少 GHCR digest" >&2; exit 1; }
+          payload="$(jq -nc \
+            --arg repository "${{ github.repository }}" \
+            --arg source_sha "${{ github.sha }}" \
+            --arg run_id "${{ github.run_id }}" \
+            --arg run_attempt "${{ github.run_attempt }}" \
+            --arg host_image "${BACKUP_IMAGE}@${host_digest}" \
+            --arg adapter_image "${ADAPTER_IMAGE}@${adapter_digest}" \
+            '{repository:$repository,source_sha:$source_sha,run_id:$run_id,run_attempt:$run_attempt,host_image:$host_image,adapter_image:$adapter_image}')"
+          signature="$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$DEPLOY_WEBHOOK_SECRET" | sed 's/^.* //')"
+          curl --fail --show-error --silent --max-time 900 \
+            -X POST "$url" \
+            -H "Content-Type: application/json" \
+            -H "X-Hub-Signature-256: sha256=${signature}" \
+            --data-binary "$payload"

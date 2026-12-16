@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Executed only by yuni-deploy-agent on the private deployment host.
+set -Eeuo pipefail
+
+readonly HOST_IMAGE="${1:-}"
+readonly ADAPTER_IMAGE="${2:-}"
+readonly DEPLOY_DIR="/srv/docker/yuni"
+readonly CONTAINER="yuni3"
+readonly LOG_DIR="$DEPLOY_DIR/deploy"
+readonly LOCK_FILE="$LOG_DIR/release.lock"
+readonly ADAPTER_FILE="$DEPLOY_DIR/adapter/onebot.jar"
+readonly ADAPTER_BACKUP="$DEPLOY_DIR/deploy/onebot.jar.previous"
+readonly OLD_IMAGE_FILE="$DEPLOY_DIR/deploy/previous-image-id"
+readonly STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+
+[[ "$HOST_IMAGE" =~ ^ghcr\.io/yuier01/yuni3@sha256:[0-9a-f]{64}$ ]] || { echo "invalid host image"; exit 64; }
+[[ "$ADAPTER_IMAGE" =~ ^ghcr\.io/yuier01/yuni3-adapter-onebot@sha256:[0-9a-f]{64}$ ]] || { echo "invalid adapter image"; exit 64; }
+mkdir -p "$LOG_DIR" "$DEPLOY_DIR/adapter" "$DEPLOY_DIR/backup"
+chmod 700 "$LOG_DIR"
+exec 9>"$LOCK_FILE"
+flock -n 9 || { echo "another deployment is running"; exit 75; }
+exec > >(tee -a "$LOG_DIR/release.log") 2>&1
+
+cleanup() {
+  if [[ -n "${adapter_cid:-}" ]]; then docker rm -f "$adapter_cid" >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
+
+start_container() {
+  local image="$1"
+  docker run -d --name "$CONTAINER" --restart always \
+    -p 11451:80 -p 11452:11452 -p 11533:3005 \
+    -e JAVA_OPTS="-Dhttps.proxyHost=192.168.0.102 -Dhttps.proxyPort=7897 -Dhttp.proxyHost=192.168.0.102 -Dhttp.proxyPort=7897 -DnonProxyHosts=localhost|127.0.0.1|192.168.*|10.*|172.*|175.27.222.170" \
+    -e HTTP_PROXY=http://192.168.0.102:7897 -e HTTPS_PROXY=http://192.168.0.102:7897 \
+    -e NO_PROXY=localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,175.27.222.170 \
+    -v "$DEPLOY_DIR/config:/app/config:ro" \
+    -v "$DEPLOY_DIR/data:/app/data" \
+    -v "$DEPLOY_DIR/logs:/app/logs" \
+    -v "$DEPLOY_DIR/plugins:/app/plugins" \
+    -v "$DEPLOY_DIR/adapter:/app/adapter" \
+    -v /etc/localtime:/etc/localtime:ro -v /etc/timezone:/etc/timezone:ro \
+    "$image" >/dev/null
+}
+
+wait_ready() {
+  for _ in $(seq 1 90); do
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" != "true" ]]; then sleep 2; continue; fi
+    if docker logs "$CONTAINER" 2>&1 | grep -q 'Yuni 启动完毕' \
+        && curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:11451/; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+echo "[release] start $STAMP host=$HOST_IMAGE adapter=$ADAPTER_IMAGE"
+docker pull "$HOST_IMAGE"
+docker pull "$ADAPTER_IMAGE"
+adapter_cid="$(docker create "$ADAPTER_IMAGE")"
+docker cp "$adapter_cid:/onebot.jar" "$ADAPTER_FILE.new"
+chmod 644 "$ADAPTER_FILE.new"
+
+old_image_id="$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)"
+echo "$old_image_id" > "$OLD_IMAGE_FILE"
+if [[ -f "$ADAPTER_FILE" ]]; then cp -f "$ADAPTER_FILE" "$ADAPTER_BACKUP"; else rm -f "$ADAPTER_BACKUP"; fi
+if [[ -f "$DEPLOY_DIR/data/yuni3.db" ]] && command -v sqlite3 >/dev/null; then
+  sqlite3 "$DEPLOY_DIR/data/yuni3.db" ".backup '$DEPLOY_DIR/backup/yuni3-$STAMP.db'"
+else
+  cp -f "$DEPLOY_DIR/data/yuni3.db" "$DEPLOY_DIR/backup/yuni3-$STAMP.db" 2>/dev/null || true
+fi
+mv -f "$ADAPTER_FILE.new" "$ADAPTER_FILE"
+
+if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+  docker stop "$CONTAINER" >/dev/null
+  docker rm "$CONTAINER" >/dev/null
+fi
+
+if start_container "$HOST_IMAGE" && wait_ready; then
+  echo "[release] success $STAMP"
+  exit 0
+fi
+
+echo "[release] new version unhealthy; rolling back"
+docker logs --tail 80 "$CONTAINER" 2>&1 || true
+docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+if [[ -f "$ADAPTER_BACKUP" ]]; then cp -f "$ADAPTER_BACKUP" "$ADAPTER_FILE"; fi
+if [[ -n "$old_image_id" ]]; then
+  if start_container "$old_image_id" && wait_ready; then
+    echo "[release] rollback succeeded"
+  else
+    echo "[release] rollback failed" >&2
+  fi
+fi
+exit 1
