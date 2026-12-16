@@ -5,6 +5,7 @@ COPY front/ .
 RUN npm ci && npm run build
 
 # ===== Stage 2: Build Backend =====
+# 子模块目录和 Maven 坐标使用无前缀名称（runtime 模块为 module-runtime）。
 FROM maven:3.9-eclipse-temurin-21-alpine AS builder
 WORKDIR /build
 
