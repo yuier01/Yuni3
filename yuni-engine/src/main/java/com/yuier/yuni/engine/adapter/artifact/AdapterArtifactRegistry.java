@@ -121,6 +121,10 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
         } catch (RuntimeException e) {
             if (loader != null) {
                 closeQuietly(loader);
+            }
+            // 安装在校验清单/版本冲突阶段失败时还没有 byDigest 记录，
+            // 必须同时删除已写入 store 的内容文件，避免下次恢复出重复制品。
+            if (!byDigest.containsKey(stored.digest())) {
                 try {
                     Files.deleteIfExists(stored.path());
                 } catch (IOException ignored) {

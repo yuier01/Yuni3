@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 const ok = data => ({ code: 200, data, message: 'ok' })
 
 async function mockAdmin(page, routes) {
+  await page.addInitScript(() => localStorage.setItem('yuni.admin.token', 'e2e-admin-token'))
   await page.route('**/admin/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     const handler = routes[path]
@@ -18,6 +19,37 @@ async function mockAdmin(page, routes) {
     })
   })
 }
+
+test('requires a verified admin token on the dedicated gate before entering the panel', async ({ page }) => {
+  const headers = []
+  await page.route('**/admin/adapter/list', async (route) => {
+    const token = route.request().headers()['x-admin-token']
+    headers.push(token)
+    if (token === 'valid-token') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ok([])) })
+    } else {
+      await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ code: 401, data: null, message: '管理接口令牌缺失或无效' }) })
+    }
+  })
+  await page.route('**/admin/adapter/artifact/list', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(ok([])),
+  }))
+
+  await page.goto('/adapters')
+  await expect(page).toHaveURL(/\/login\?redirect=\/adapters/)
+  await expect(page.getByRole('heading', { name: '输入管理令牌' })).toBeVisible()
+
+  await page.getByLabel('管理令牌', { exact: true }).fill('wrong-token')
+  await page.getByRole('button', { name: '验证并进入管理面板' }).click()
+  await expect(page.getByRole('alert')).toContainText('管理令牌无效')
+  await expect(page).toHaveURL(/\/login/)
+
+  await page.getByLabel('管理令牌', { exact: true }).fill('valid-token')
+  await page.getByRole('button', { name: '验证并进入管理面板' }).click()
+  await expect(page).toHaveURL(/\/adapters$/)
+  await expect(page.getByRole('heading', { name: /适配器管理/ })).toBeVisible()
+  expect(headers).toContain('valid-token')
+})
 
 const flatPlugins = [
   {

@@ -13,6 +13,20 @@ export function setAdminToken(token) {
 }
 
 /**
+ * 用受保护的管理接口验证候选令牌。只有验证成功才应保存令牌并进入面板。
+ */
+export async function verifyAdminToken(token) {
+  setAdminToken(token)
+  try {
+    await request('/admin/adapter/list', { method: 'POST', body: '{}', timeout: 8000 })
+    return true
+  } catch (error) {
+    setAdminToken('')
+    throw error
+  }
+}
+
+/**
  * 统一请求封装。
  * - 自动拼接 Content-Type: application/json
  * - 解包 Result 结构，code !== 200 时抛错

@@ -12,6 +12,10 @@ test.describe('live admin integration', () => {
     test.skip(!health?.ok(), 'Yuni backend is not running behind the Vite proxy')
 
     const pageErrors = []
+    // The UI always requires a gate token. Backends without admin auth accept
+    // any non-empty value; authenticated backends make the health check above
+    // fail and skip this opt-in live test unless a matching token is provided.
+    await page.addInitScript(() => localStorage.setItem('yuni.admin.token', 'live-e2e-token'))
     page.on('pageerror', error => pageErrors.push(error.message))
     page.on('console', message => {
       if (message.type() === 'error') pageErrors.push(message.text())

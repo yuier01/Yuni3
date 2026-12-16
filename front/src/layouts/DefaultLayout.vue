@@ -1,10 +1,11 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { getAdminToken, setAdminToken } from '../api/request'
 import { useBotStatus } from '../composables/useBotStatus'
 
 const route = useRoute()
+const router = useRouter()
 
 const navItems = [
   { path: '/', label: '首页', icon: '🌸' },
@@ -65,6 +66,8 @@ function focusTokenInput() {
 
 function onUnauthorized() {
   authRequired.value = true
+  setAdminToken('')
+  router.replace({ name: 'token-gate', query: { redirect: route.fullPath } })
 }
 
 onMounted(() => window.addEventListener('yuni:unauthorized', onUnauthorized))

@@ -59,13 +59,17 @@ wait_ready() {
 
 echo "[release] start $STAMP host=$HOST_IMAGE adapter=$ADAPTER_IMAGE"
 docker pull "$HOST_IMAGE"
-# 自动部署使用宿主镜像内随版本构建的 OneBot jar；独立制品镜像不参与本次拉取，
-# 避免因新 GHCR 包默认私有导致宿主升级失败。独立升级仍可在管理面板安装新制品。
-host_cid="$(docker create "$HOST_IMAGE")"
-docker cp "$host_cid:/app/bundled-adapters/onebot.jar" "$ADAPTER_FILE.new"
-docker rm -f "$host_cid" >/dev/null 2>&1 || true
-unset host_cid
-chmod 644 "$ADAPTER_FILE.new"
+# 仅首次部署用宿主镜像内随版本构建的 OneBot jar 做种子；之后保留已独立安装的
+# 适配器制品，避免每次宿主升级重复写入同版本不同摘要的 jar。
+if [[ ! -s "$ADAPTER_FILE" ]]; then
+  host_cid="$(docker create "$HOST_IMAGE")"
+  docker cp "$host_cid:/app/bundled-adapters/onebot.jar" "$ADAPTER_FILE.new"
+  docker rm -f "$host_cid" >/dev/null 2>&1 || true
+  unset host_cid
+  chmod 644 "$ADAPTER_FILE.new"
+else
+  rm -f "$ADAPTER_FILE.new"
+fi
 
 old_image_id="$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)"
 echo "$old_image_id" > "$OLD_IMAGE_FILE"
@@ -75,7 +79,7 @@ if [[ -f "$DEPLOY_DIR/data/yuni3.db" ]] && command -v sqlite3 >/dev/null; then
 else
   cp -f "$DEPLOY_DIR/data/yuni3.db" "$DEPLOY_DIR/backup/yuni3-$STAMP.db" 2>/dev/null || true
 fi
-mv -f "$ADAPTER_FILE.new" "$ADAPTER_FILE"
+if [[ -f "$ADAPTER_FILE.new" ]]; then mv -f "$ADAPTER_FILE.new" "$ADAPTER_FILE"; fi
 
 if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
   docker stop "$CONTAINER" >/dev/null

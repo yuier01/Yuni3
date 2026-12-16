@@ -1,7 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import DefaultLayout from '../layouts/DefaultLayout.vue'
+import { getAdminToken } from '../api/request'
 
 const routes = [
+  { path: '/login', name: 'token-gate', component: () => import('../views/TokenGate.vue'), meta: { title: '输入管理令牌', public: true } },
   {
     path: '/',
     component: DefaultLayout,
@@ -35,6 +37,14 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+router.beforeEach((to) => {
+  if (to.meta.public) return true
+  if (!getAdminToken()) {
+    return { name: 'token-gate', query: { redirect: to.fullPath } }
+  }
+  return true
 })
 
 export default router
