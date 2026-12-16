@@ -46,18 +46,48 @@ const loading = ref(false)
 const selectedKey = ref(null)
 const keyValue = ref(null)
 const valueLoading = ref(false)
+const searchError = ref('')
+const valueError = ref('')
+let searchSeq = 0
+let valueSeq = 0
 
 async function doSearch() {
+  const seq = ++searchSeq
   loading.value = true
+  searchError.value = ''
   selectedKey.value = null
   keyValue.value = null
-  try { keys.value = await searchKeys(pattern.value) } catch (e) { keys.value = [] } finally { loading.value = false }
+  valueError.value = ''
+  valueSeq += 1
+  try {
+    const data = await searchKeys(pattern.value)
+    if (seq !== searchSeq) return
+    keys.value = Array.isArray(data) ? data : []
+  } catch (e) {
+    if (seq !== searchSeq) return
+    keys.value = []
+    searchError.value = e.message || '搜索 Redis Key 失败'
+  } finally {
+    if (seq === searchSeq) loading.value = false
+  }
 }
 
 async function selectKey(key) {
+  const seq = ++valueSeq
   selectedKey.value = key
+  keyValue.value = null
+  valueError.value = ''
   valueLoading.value = true
-  try { keyValue.value = await getKeyValue(key.key) } catch (e) { keyValue.value = null } finally { valueLoading.value = false }
+  try {
+    const data = await getKeyValue(key.key)
+    if (seq !== valueSeq) return
+    keyValue.value = data
+  } catch (e) {
+    if (seq !== valueSeq) return
+    valueError.value = e.message || '读取 Key 值失败'
+  } finally {
+    if (seq === valueSeq) valueLoading.value = false
+  }
 }
 
 // ── 左侧面板拖拽（百分比） ──
@@ -80,18 +110,19 @@ doSearch()
 </script>
 
 <template>
-  <div class="flex gap-0 flex-1 min-h-0 min-h-[400px]" @mousemove="onDrag" @mouseup="stopDrag" @click="closeTooltip">
+  <div class="flex min-h-[400px] flex-1 flex-col gap-3 md:min-h-0 md:flex-row md:gap-0" @mousemove="onDrag" @mouseup="stopDrag" @click="closeTooltip">
     <!-- ====== 左侧键列表 ====== -->
     <div
-      class="shrink-0 flex flex-col rounded-l-2xl overflow-hidden relative"
-      :style="{ width: panelPct + '%', background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(248,165,182,0.3)', borderRight: 'none' }"
+      class="relative flex max-h-56 w-full shrink-0 flex-col overflow-hidden rounded-2xl md:max-h-none md:w-[var(--panel-pct)] md:rounded-l-2xl md:rounded-r-none"
+      :style="{ '--panel-pct': panelPct + '%', background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(248,165,182,0.3)', borderRight: 'none' }"
     >
-      <div class="absolute top-0 right-0 w-2 h-full cursor-col-resize hover:bg-pink-300/50 transition-colors z-10" style="margin-right: -2px;" @mousedown.prevent="startDrag"></div>
+      <div class="absolute top-0 right-0 z-10 hidden h-full w-2 cursor-col-resize transition-colors hover:bg-pink-300/50 md:block" style="margin-right: -2px;" @mousedown.prevent="startDrag"></div>
       <div class="px-4 py-3 border-b border-pink-100">
         <form @submit.prevent="doSearch" class="flex gap-2">
           <input
             v-model="pattern"
             type="text" placeholder="搜索 key..."
+            aria-label="搜索 Redis Key"
             class="flex-1 px-3 py-1.5 text-sm rounded-lg border border-pink-200
                    bg-white/80 text-pink-700 placeholder-pink-300
                    focus:outline-none focus:border-pink-400 transition-colors"
@@ -104,10 +135,14 @@ doSearch()
         </form>
       </div>
       <div class="flex-1 overflow-y-auto px-2 py-2">
-        <div v-if="loading" class="text-center py-8 text-pink-400 text-sm">
+        <div v-if="loading" class="text-center py-8 text-pink-700 text-sm">
           <span class="animate-pulse">🌸</span> 搜索中...
         </div>
-        <div v-else-if="!keys.length" class="text-center py-8 text-pink-400 text-sm">
+        <div v-else-if="searchError" class="px-3 py-6 text-center text-sm text-rose-800" role="alert">
+          <p>{{ searchError }}</p>
+          <button type="button" class="mt-2 rounded-lg bg-white px-3 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50" @click="doSearch">重试</button>
+        </div>
+        <div v-else-if="!keys.length" class="text-center py-8 text-pink-700 text-sm">
           无匹配键
         </div>
         <div
@@ -129,7 +164,7 @@ doSearch()
                 'bg-gray-100 text-gray-500': !['string','hash','list','set'].includes(k.type),
               }"
             >{{ k.type }}</span>
-            <span class="text-xs text-pink-300">{{ k.ttl === -1 ? '永不过期' : k.ttl === -2 ? '' : k.ttl + 's' }}</span>
+            <span class="text-xs text-pink-600">{{ k.ttl === -1 ? '永不过期' : k.ttl === -2 ? '' : k.ttl + 's' }}</span>
           </div>
         </div>
       </div>
@@ -137,7 +172,7 @@ doSearch()
 
     <!-- ====== 右侧值展示 ====== -->
     <div
-      class="flex-1 flex flex-col rounded-r-2xl overflow-hidden min-w-0"
+      class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl md:rounded-l-none md:rounded-r-2xl"
       style="background: rgba(255,255,255,0.6); border: 1px solid rgba(248,165,182,0.3);"
     >
       <div
@@ -150,15 +185,19 @@ doSearch()
       </div>
 
       <div class="flex-1 overflow-auto p-5">
-        <div v-if="valueLoading" class="text-center py-8 text-pink-400 text-sm">
+        <div v-if="valueLoading" class="text-center py-8 text-pink-700 text-sm">
           <span class="animate-pulse">🌸</span> 加载中...
         </div>
         <div v-else-if="!selectedKey" class="text-center py-16">
           <div class="text-4xl mb-3">🔑</div>
-          <p class="text-pink-400">选择左侧 Key 查看值</p>
+          <p class="text-pink-700">选择左侧 Key 查看值</p>
+        </div>
+        <div v-else-if="valueError" class="py-10 text-center" role="alert">
+          <p class="text-sm font-medium text-rose-800">{{ valueError }}</p>
+          <button type="button" class="mt-3 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50" @click="selectKey(selectedKey)">重试</button>
         </div>
         <div v-else-if="keyValue" class="space-y-4">
-          <div class="flex items-center gap-4 text-xs text-pink-400">
+          <div class="flex items-center gap-4 text-xs text-pink-700">
             <span>类型: <b class="text-pink-600">{{ keyValue.type }}</b></span>
             <span>TTL: <b class="text-pink-600">{{ keyValue.ttl === -1 ? '永不过期' : keyValue.ttl === -2 ? '不存在' : keyValue.ttl + 's' }}</b></span>
           </div>

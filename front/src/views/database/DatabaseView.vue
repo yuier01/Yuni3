@@ -10,30 +10,53 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = 50
 const tableLoading = ref(false)
+const tablesLoading = ref(false)
+const tablesError = ref('')
+const tableError = ref('')
+let dataSeq = 0
 
-onMounted(async () => {
-  try { tables.value = await getTableList() } catch (e) { tables.value = [] }
-})
+async function loadTables() {
+  tablesLoading.value = true
+  tablesError.value = ''
+  try {
+    const data = await getTableList()
+    tables.value = Array.isArray(data) ? data : []
+  } catch (e) {
+    tablesError.value = e.message || '加载数据表失败'
+  } finally {
+    tablesLoading.value = false
+  }
+}
+
+onMounted(loadTables)
 
 async function selectTable(table) {
   activeTable.value = table
   page.value = 1
+  columns.value = []
+  rows.value = []
+  total.value = 0
+  tableError.value = ''
   await loadData()
 }
 
 async function loadData() {
   if (!activeTable.value) return
+  const seq = ++dataSeq
+  const tableName = activeTable.value.name
   tableLoading.value = true
+  tableError.value = ''
   try {
-    const resp = await queryTable(activeTable.value.name, page.value, pageSize)
+    const resp = await queryTable(tableName, page.value, pageSize)
+    if (seq !== dataSeq) return
     columns.value = resp.columns || []
     rows.value = resp.rows || []
     total.value = resp.total || 0
   } catch (e) {
-    columns.value = []
-    rows.value = []
+    if (seq !== dataSeq) return
+    tableError.value = e.message || '加载表数据失败'
   } finally {
-    tableLoading.value = false
+    if (seq === dataSeq) tableLoading.value = false
   }
 }
 
@@ -112,22 +135,28 @@ function goPage(p) {
 </script>
 
 <template>
-  <div class="flex gap-0 flex-1 min-h-0 min-h-[400px]" @mousemove="onDrag" @mouseup="stopDrag" @click="closeTooltip">
+  <div class="flex min-h-[400px] flex-1 flex-col gap-3 md:min-h-0 md:flex-row md:gap-0" @mousemove="onDrag" @mouseup="stopDrag" @click="closeTooltip">
     <!-- ====== 左侧表目录 ====== -->
     <div
-      class="shrink-0 flex flex-col rounded-l-2xl overflow-hidden relative"
-      :style="{ width: panelPct + '%', background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(248,165,182,0.3)', borderRight: 'none' }"
+      class="relative flex max-h-48 w-full shrink-0 flex-col overflow-hidden rounded-2xl md:max-h-none md:w-[var(--panel-pct)] md:rounded-l-2xl md:rounded-r-none"
+      :style="{ '--panel-pct': panelPct + '%', background: 'rgba(255,255,255,0.7)', border: '1px solid rgba(248,165,182,0.3)', borderRight: 'none' }"
     >
       <!-- 拖拽手柄 -->
       <div
-        class="absolute top-0 right-0 w-2 h-full cursor-col-resize hover:bg-pink-300/50 transition-colors z-10"
+        class="absolute top-0 right-0 z-10 hidden h-full w-2 cursor-col-resize transition-colors hover:bg-pink-300/50 md:block"
         style="margin-right: -2px;"
         @mousedown.prevent="startDrag"
       ></div>
       <div class="px-4 py-4 border-b border-pink-100">
-        <h3 class="font-bold text-pink-700">📊 数据表</h3>
+        <h3 class="font-bold text-pink-800">📊 数据表</h3>
       </div>
       <div class="flex-1 overflow-y-auto px-2 py-2">
+        <div v-if="tablesLoading" class="px-3 py-4 text-center text-sm text-pink-700">加载数据表…</div>
+        <div v-else-if="tablesError" class="px-3 py-4 text-center text-sm text-rose-800" role="alert">
+          <p>{{ tablesError }}</p>
+          <button type="button" class="mt-2 rounded-lg bg-white px-3 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50" @click="loadTables">重试</button>
+        </div>
+        <div v-else-if="!tables.length" class="px-3 py-4 text-center text-sm text-pink-700">暂无可查看的数据表</div>
         <div
           v-for="t in tables"
           :key="t.name"
@@ -138,14 +167,14 @@ function goPage(p) {
           @click="selectTable(t)"
         >
           <span class="truncate flex-1">{{ t.name }}</span>
-          <span class="text-xs text-pink-400 ml-2 shrink-0">{{ t.row_count }}</span>
+          <span class="text-xs text-pink-700 ml-2 shrink-0">{{ t.row_count }}</span>
         </div>
       </div>
     </div>
 
     <!-- ====== 右侧数据展示 ====== -->
     <div
-      class="flex-1 flex flex-col rounded-r-2xl overflow-hidden min-w-0"
+      class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl md:rounded-l-none md:rounded-r-2xl"
       style="background: rgba(255,255,255,0.6); border: 1px solid rgba(248,165,182,0.3);"
     >
       <div
@@ -155,19 +184,23 @@ function goPage(p) {
         <h3 class="font-bold text-pink-700 font-mono truncate">
           {{ activeTable ? activeTable.name : '选择一张表' }}
         </h3>
-        <span v-if="activeTable" class="text-xs text-pink-400">{{ total }} 行</span>
+        <span v-if="activeTable" class="text-xs text-pink-700">{{ total }} 行</span>
       </div>
 
       <div class="flex-1 overflow-auto">
-        <div v-if="tableLoading" class="text-center py-8 text-pink-400 text-sm">
+        <div v-if="tableLoading" class="text-center py-8 text-pink-700 text-sm">
           <span class="animate-pulse">🌸</span> 加载中...
         </div>
         <div v-else-if="!activeTable" class="text-center py-16">
           <div class="text-4xl mb-3">📊</div>
-          <p class="text-pink-400">选择左侧数据表查看内容</p>
+          <p class="text-pink-700">选择左侧数据表查看内容</p>
+        </div>
+        <div v-else-if="tableError" class="py-10 text-center" role="alert">
+          <p class="text-sm font-medium text-rose-800">{{ tableError }}</p>
+          <button type="button" class="mt-3 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50" @click="loadData">重试</button>
         </div>
         <div v-else-if="!rows.length" class="text-center py-12">
-          <p class="text-pink-400">表中暂无数据</p>
+          <p class="text-pink-700">表中暂无数据</p>
         </div>
         <table v-else class="w-full text-xs 2xl:text-sm">
           <thead>
@@ -203,13 +236,13 @@ function goPage(p) {
           :disabled="page <= 1" @click="changePage(1)">首页</button>
         <button class="text-xs px-3 py-1 rounded-lg text-pink-500 hover:bg-pink-50 disabled:opacity-30"
           :disabled="page <= 1" @click="changePage(page - 1)">上一页</button>
-        <span class="text-xs text-pink-400">{{ page }} / {{ totalPages() }}</span>
+        <span class="text-xs text-pink-700">{{ page }} / {{ totalPages() }}</span>
         <button class="text-xs px-3 py-1 rounded-lg text-pink-500 hover:bg-pink-50 disabled:opacity-30"
           :disabled="page >= totalPages()" @click="changePage(page + 1)">下一页</button>
         <button class="text-xs px-2 py-1 rounded-lg text-pink-500 hover:bg-pink-50 disabled:opacity-30"
           :disabled="page >= totalPages()" @click="changePage(totalPages())">末页</button>
         <form class="flex items-center gap-1 ml-3" @submit.prevent="goPage(jumpPage)">
-          <span class="text-xs text-pink-400">跳至</span>
+          <span class="text-xs text-pink-700">跳至</span>
           <input
             v-model="jumpPage"
             type="number" :min="1" :max="totalPages()"
@@ -217,7 +250,7 @@ function goPage(p) {
                    bg-white/80 text-pink-700 text-center
                    focus:outline-none focus:border-pink-400"
           />
-          <span class="text-xs text-pink-400">页</span>
+          <span class="text-xs text-pink-700">页</span>
         </form>
       </div>
     </div>

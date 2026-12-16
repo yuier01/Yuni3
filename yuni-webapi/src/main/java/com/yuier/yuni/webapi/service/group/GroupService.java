@@ -73,6 +73,7 @@ public class GroupService {
                     List<Map<String, Object>> segments = parseSegments(e);
                     imageRkeyService.refreshSegments(segments);
                     return new GroupMessageItem(
+                            e.getMessageId(),
                             e.getSenderName(),
                             e.getRawMessage() != null ? e.getRawMessage() : "",
                             e.getFormatTime(),

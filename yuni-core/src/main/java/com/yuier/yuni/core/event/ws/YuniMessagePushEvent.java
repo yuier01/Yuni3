@@ -13,17 +13,19 @@ import org.springframework.context.ApplicationEvent;
 public class YuniMessagePushEvent extends ApplicationEvent {
 
     private final Long groupId;
+    private final Long messageId;
     private final String senderName;
     private final String rawMessage;
     private final boolean plainText;
     private final String rawJson;
     private final boolean selfSent;
 
-    public YuniMessagePushEvent(Object source, Long groupId, String senderName,
+    public YuniMessagePushEvent(Object source, Long groupId, Long messageId, String senderName,
                                 String rawMessage, boolean plainText, String rawJson,
                                 boolean selfSent) {
         super(source);
         this.groupId = groupId;
+        this.messageId = messageId;
         this.senderName = senderName;
         this.rawMessage = rawMessage;
         this.plainText = plainText;
@@ -34,6 +36,7 @@ public class YuniMessagePushEvent extends ApplicationEvent {
     public static YuniMessagePushEvent from(YuniMessageEvent event) {
         return new YuniMessagePushEvent(
                 event, event.getGroupId(),
+                event.getMessageId(),
                 event.getSender().getNickname(),
                 event.getRawMessage(),
                 event.getMessageChain().isPlainText(),
@@ -43,6 +46,7 @@ public class YuniMessagePushEvent extends ApplicationEvent {
     public static YuniMessagePushEvent from(YuniMessageSentEvent event) {
         return new YuniMessagePushEvent(
                 event, event.getGroupId(),
+                event.getMessageId(),
                 event.getSender().getNickname(),
                 event.getRawMessage(),
                 event.getMessageChain().isPlainText(),

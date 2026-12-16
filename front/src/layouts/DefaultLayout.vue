@@ -1,9 +1,9 @@
 <script setup>
-import { ref } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { getAdminToken, setAdminToken } from '../api/request'
+import { useBotStatus } from '../composables/useBotStatus'
 
-const router = useRouter()
 const route = useRoute()
 
 const navItems = [
@@ -17,68 +17,134 @@ const navItems = [
 
 const tokenDraft = ref(getAdminToken())
 const tokenSaved = ref(false)
+const authRequired = ref(false)
+const tokenInput = ref(null)
+let savedTimer = null
+let reloadTimer = null
+
+const { botStatus, statusLoading, statusError } = useBotStatus(15000)
+
+const statusText = computed(() => {
+  if (statusError.value) return 'Bot 状态不可用'
+  if (botStatus.value?.online) return 'Bot 在线'
+  if (statusLoading.value && !botStatus.value) return '状态检查中'
+  if (botStatus.value) return 'Bot 离线'
+  return '状态未知'
+})
+
+const statusDotClass = computed(() => {
+  if (statusError.value) return 'bg-rose-400'
+  if (botStatus.value?.online) return 'bg-emerald-500'
+  if (statusLoading.value && !botStatus.value) return 'bg-amber-400'
+  return 'bg-slate-400'
+})
+
+function isActive(item) {
+  return item.path === '/' ? route.path === '/' : route.path.startsWith(item.path)
+}
 
 function saveToken() {
-  setAdminToken(tokenDraft.value)
+  const next = tokenDraft.value.trim()
+  const changed = next !== getAdminToken()
+  setAdminToken(next)
   tokenSaved.value = true
-  setTimeout(() => { tokenSaved.value = false }, 1800)
+  authRequired.value = false
+  clearTimeout(savedTimer)
+  savedTimer = setTimeout(() => { tokenSaved.value = false }, 1800)
+  // Every page fetches its own data on mount. Reloading is the only way to
+  // guarantee views with failed requests also retry with the new token.
+  if (changed) {
+    clearTimeout(reloadTimer)
+    reloadTimer = setTimeout(() => window.location.reload(), 350)
+  }
 }
+
+function focusTokenInput() {
+  tokenInput.value?.focus()
+}
+
+function onUnauthorized() {
+  authRequired.value = true
+}
+
+onMounted(() => window.addEventListener('yuni:unauthorized', onUnauthorized))
+onUnmounted(() => {
+  window.removeEventListener('yuni:unauthorized', onUnauthorized)
+  clearTimeout(savedTimer)
+  clearTimeout(reloadTimer)
+})
 </script>
 
 <template>
-  <div class="flex min-h-screen">
-    <!-- Sidebar -->
-    <aside class="w-52 shrink-0 flex flex-col border-r" style="background:rgba(255,255,255,0.7);border-color:rgba(248,165,182,0.3);backdrop-filter:blur(8px)">
-      <div class="flex items-center gap-2 px-5 pt-6 pb-8">
-        <div class="w-9 h-9 rounded-full bg-pink-200 flex items-center justify-center text-lg">🌸</div>
-        <span class="text-lg font-medium text-pink-800">Yuni</span>
+  <div class="min-h-dvh md:flex">
+    <aside class="flex w-full shrink-0 flex-col border-b border-pink-200/60 bg-white/70 backdrop-blur md:sticky md:top-0 md:h-dvh md:w-56 md:border-b-0 md:border-r">
+      <div class="flex items-center justify-between gap-3 px-4 pb-3 pt-4 md:px-5 md:pb-7 md:pt-6">
+        <div class="flex items-center gap-2">
+          <div class="flex h-9 w-9 items-center justify-center rounded-full bg-pink-200 text-lg" aria-hidden="true">🌸</div>
+          <div>
+            <span class="text-lg font-semibold text-pink-800">Yuni</span>
+            <span class="block text-[11px] text-pink-600">管理控制台</span>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 text-xs text-pink-700 md:hidden" role="status">
+          <span class="h-2 w-2 rounded-full" :class="statusDotClass"></span>
+          {{ statusText }}
+        </div>
       </div>
-      <nav class="flex-1 px-3 space-y-1">
+
+      <nav class="flex gap-1 overflow-x-auto px-3 pb-2 md:min-h-0 md:flex-1 md:flex-col md:space-y-1 md:overflow-visible md:pb-0" aria-label="管理面板导航">
         <router-link
           v-for="item in navItems"
           :key="item.path"
           :to="item.path"
-          class="flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm transition-all"
-          :class="item.path === '/'
-            ? route.path === '/'
-              ? 'bg-pink-100 text-pink-700 font-medium shadow-sm'
-              : 'text-pink-600 hover:bg-pink-50'
-            : route.path.startsWith(item.path)
-              ? 'bg-pink-100 text-pink-700 font-medium shadow-sm'
-              : 'text-pink-600 hover:bg-pink-50'"
+          class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm transition-colors md:gap-3 md:px-4"
+          :class="isActive(item)
+            ? 'bg-pink-100 font-medium text-pink-800 shadow-sm'
+            : 'text-pink-700 hover:bg-pink-50'"
+          :aria-current="isActive(item) ? 'page' : undefined"
         >
-          <span>{{ item.icon }}</span>
+          <span aria-hidden="true">{{ item.icon }}</span>
           <span>{{ item.label }}</span>
         </router-link>
       </nav>
-      <div class="px-4 pb-4 space-y-2">
-        <label class="block text-[11px] text-pink-400" for="admin-token">管理令牌（可选，保存在本机浏览器）</label>
+
+      <div class="space-y-2 px-3 pb-3 md:px-4 md:pb-4">
+        <label class="block text-[11px] text-pink-700" for="admin-token">管理令牌（可选，仅保存在本机浏览器）</label>
         <div class="flex gap-1.5">
           <input
             id="admin-token"
+            ref="tokenInput"
             v-model="tokenDraft"
             type="password"
             autocomplete="off"
             placeholder="X-Admin-Token"
-            class="min-w-0 flex-1 rounded-lg border border-pink-200 bg-white/80 px-2 py-1 text-xs outline-none focus:border-pink-400"
+            class="min-w-0 flex-1 rounded-lg border border-pink-300 bg-white/90 px-2 py-1.5 text-xs text-pink-900 placeholder-pink-400 focus:border-pink-500"
             @keyup.enter="saveToken"
           />
-          <button class="rounded-lg bg-pink-100 px-2 py-1 text-xs text-pink-600 hover:bg-pink-200" type="button" @click="saveToken">保存</button>
+          <button class="rounded-lg bg-pink-100 px-2.5 py-1.5 text-xs font-medium text-pink-800 hover:bg-pink-200" type="button" @click="saveToken">保存</button>
         </div>
-        <p class="text-[11px]" :class="tokenSaved ? 'text-green-600' : 'text-pink-300'">
-          {{ tokenSaved ? '已保存，管理请求将自动携带' : '配置了 yuni.admin.token 时必须填写' }}
+        <p class="text-[11px]" :class="tokenSaved ? 'text-emerald-700' : authRequired ? 'text-rose-700' : 'text-pink-600'" role="status">
+          {{ tokenSaved ? '已保存，正在应用新令牌…' : authRequired ? '认证失败，请填写有效的管理令牌' : '仅后端配置了 yuni.admin.token 时需要填写' }}
         </p>
       </div>
-      <div class="px-5 pb-6">
-        <div class="text-xs text-pink-300 flex items-center gap-1.5">
-          <span class="w-1.5 h-1.5 rounded-full bg-green-400"></span>
-          运行中
+
+      <div class="hidden px-5 pb-6 md:block">
+        <div class="flex items-center gap-2 text-xs text-pink-700" role="status" :title="statusError || undefined">
+          <span class="h-2 w-2 rounded-full" :class="statusDotClass"></span>
+          {{ statusText }}
         </div>
       </div>
     </aside>
 
-    <!-- Main Content -->
-    <main class="flex-1 p-8 flex flex-col overflow-y-auto" style="height: 100vh;">
+    <main class="flex min-w-0 flex-1 flex-col p-3 sm:p-5 lg:p-8 md:h-dvh md:overflow-y-auto">
+      <div
+        v-if="authRequired"
+        class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+        role="alert"
+      >
+        <span>管理接口认证失败，当前数据可能无法加载。请填写有效的管理令牌。</span>
+        <button class="rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100" type="button" @click="focusTokenInput">去填写令牌</button>
+      </div>
       <router-view />
     </main>
   </div>

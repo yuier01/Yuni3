@@ -15,7 +15,7 @@ body {
   background: linear-gradient(135deg, #fef2f5 0%, #fffaf5 100%);
   min-height: 100vh;
   font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  color: #4a3448;
+  color: #3f293c;
 }
 
 #app {
@@ -34,4 +34,26 @@ body {
 .yuni-card:hover {
   box-shadow: 0 4px 20px rgba(248,165,182,0.25);
   transform: translateY(-1px);
+}
+
+/* Tailwind preflight removes the browser outline. Restore a visible keyboard
+   focus indicator even on controls that opted out of the default focus ring. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid #be185d !important;
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

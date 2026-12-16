@@ -16,7 +16,7 @@ function isActive(tab) { return route.path.startsWith(tab.to) }
       <router-link
         v-for="tab in tabs" :key="tab.key" :to="tab.to"
         class="px-4 py-1.5 rounded-lg text-sm 2xl:text-base font-medium transition-all"
-        :class="isActive(tab) ? 'bg-white text-pink-700 shadow-sm' : 'text-pink-400 hover:text-pink-600'"
+        :class="isActive(tab) ? 'bg-white text-pink-800 shadow-sm' : 'text-pink-700 hover:text-pink-900'"
       >{{ tab.label }}</router-link>
     </div>
     <router-view />

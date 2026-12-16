@@ -31,3 +31,14 @@ export function disablePlugin(pluginId, groupId) {
     body: JSON.stringify({ plugin_id: pluginId, group_id: groupId }),
   })
 }
+
+/**
+ * 重载插件所属加载模块（同一 jar 内的插件会一起重启）。
+ * @param {string} pluginId 插件全限定ID
+ */
+export function reloadPlugin(pluginId) {
+  return request('/admin/plugin/reload', {
+    method: 'POST',
+    body: JSON.stringify({ plugin_id: pluginId }),
+  })
+}

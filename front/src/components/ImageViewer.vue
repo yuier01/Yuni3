@@ -1,5 +1,6 @@
 <script setup>
-import { watch } from 'vue'
+import { computed, ref } from 'vue'
+import { useDialog } from '../composables/useDialog'
 
 const props = defineProps({
   src: { type: String, default: null },
@@ -7,13 +8,12 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close'])
+const panelRef = ref(null)
+const open = computed(() => props.visible && !!props.src)
 
-function onKeydown(e) {
-  if (e.key === 'Escape') emit('close')
-}
-watch(() => props.visible, (v) => {
-  if (v) document.addEventListener('keydown', onKeydown)
-  else document.removeEventListener('keydown', onKeydown)
+useDialog(open, {
+  onClose: () => emit('close'),
+  panelRef,
 })
 </script>
 
@@ -21,20 +21,26 @@ watch(() => props.visible, (v) => {
   <Teleport to="body">
     <Transition name="viewer">
       <div
-        v-if="visible && src"
-        class="fixed inset-0 z-[60] flex items-center justify-center p-8 bg-black/70"
+        v-if="open"
+        ref="panelRef"
+        role="dialog"
+        aria-modal="true"
+        aria-label="图片预览"
+        tabindex="-1"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 outline-none sm:p-8"
         @click.self="emit('close')"
       >
         <button
-          class="absolute top-4 right-4 w-10 h-10 flex items-center justify-center
-                 rounded-full text-white/70 hover:text-white hover:bg-white/10
-                 transition-colors text-xl"
+          type="button"
+          aria-label="关闭图片预览"
+          class="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full text-xl text-white transition-colors hover:bg-white/10"
           @click="emit('close')"
         >✕</button>
         <img
           :src="src"
-          class="max-w-full max-h-full object-contain rounded-lg"
+          class="max-h-full max-w-full rounded-lg object-contain"
           referrerpolicy="no-referrer"
+          alt="聊天图片预览"
         />
       </div>
     </Transition>

@@ -30,21 +30,28 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
         private final Key key;
         private final Object instance;
         private final Object capability;
-        private final AtomicBoolean valid = new AtomicBoolean(true);
+        /** Non-null for consumer views; the registry owns the actual entry. */
+        private final Lease entry;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
 
-        private Lease(Key key, Object instance, Object capability) {
+        private Lease(Key key, Object instance, Object capability, Lease entry) {
             this.key = key;
             this.instance = instance;
             this.capability = capability;
+            this.entry = entry;
         }
 
         @Override public BotKey botKey() { return key.botKey(); }
         @Override public Class<Object> capabilityType() { return (Class<Object>) key.type(); }
-        @Override public Object capability() { return valid.get() ? capability : null; }
-        @Override public boolean isValid() { return valid.get(); }
+        @Override public Object capability() { return isValid() ? capability : null; }
+        @Override public boolean isValid() {
+            return !closed.get() && (entry == null || entry.isValid());
+        }
         @Override public void close() {
-            valid.set(false);
-            entries.remove(key, this);
+            closed.set(true);
+            // Closing a consumer's lease must not unpublish the bot capability.
+            // Only the registry-owned entry itself is removed here.
+            if (entry == null) entries.remove(key, this);
         }
     }
 
@@ -55,10 +62,10 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
      */
     public <T> BotCapabilityLease<T> register(BotKey botKey, Class<T> capabilityType, T capability) {
         Key key = new Key(botKey, capabilityType);
-        Lease lease = new Lease(key, capability, capability);
+        Lease lease = new Lease(key, capability, capability, null);
         Lease previous = entries.put(key, lease);
         if (previous != null) {
-            previous.valid.set(false);
+            previous.close();
         }
         @SuppressWarnings("unchecked")
         BotCapabilityLease<T> typed = (BotCapabilityLease<T>) lease;
@@ -81,7 +88,7 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
         BotKey key = BotKey.of(bot.getPlatform(), bot.getBotId());
         entries.forEach((entryKey, lease) -> {
             if (entryKey.botKey().equals(key) && lease.instance == bot) {
-                lease.valid.set(false);
+                lease.close();
                 entries.remove(entryKey, lease);
             }
         });
@@ -100,8 +107,10 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
 
     @SuppressWarnings("unchecked")
     private <T> BotCapabilityLease<T> leaseInternal(Key key, Class<T> capabilityType) {
-        Lease lease = entries.get(key);
-        return lease == null || !lease.isValid() ? null : (BotCapabilityLease<T>) lease;
+        Lease entry = entries.get(key);
+        return entry == null || !entry.isValid()
+                ? null
+                : (BotCapabilityLease<T>) new Lease(key, entry.instance, entry.capability, entry);
     }
 
     @Override

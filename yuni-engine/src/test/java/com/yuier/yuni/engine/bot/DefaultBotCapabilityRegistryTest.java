@@ -51,4 +51,26 @@ class DefaultBotCapabilityRegistryTest {
         assertTrue(registry.find(key, MessageSendCapability.class).isEmpty());
         assertFalse(registry.find(key, GroupQueryCapability.class).isPresent());
     }
+
+    @Test
+    void closingAConsumerLeaseDoesNotUnpublishTheCapability() {
+        DefaultBotCapabilityRegistry registry = new DefaultBotCapabilityRegistry();
+        BotKey key = BotKey.of("onebot", "10002");
+        YuniBot bot = mock(YuniBot.class, withSettings().extraInterfaces(GroupQueryCapability.class));
+        when(bot.getPlatform()).thenReturn("onebot");
+        when(bot.getBotId()).thenReturn("10002");
+        registry.botAvailable(bot);
+
+        BotCapabilityLease<GroupQueryCapability> consumer =
+                registry.firstLease(GroupQueryCapability.class).orElseThrow();
+        assertTrue(consumer.isValid());
+        consumer.close();
+
+        assertFalse(consumer.isValid());
+        assertTrue(registry.find(key, GroupQueryCapability.class).isPresent());
+        BotCapabilityLease<GroupQueryCapability> another =
+                registry.firstLease(GroupQueryCapability.class).orElseThrow();
+        assertTrue(another.isValid());
+        another.close();
+    }
 }

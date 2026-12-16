@@ -48,6 +48,7 @@ application*.yml
 
 # 适配器期望配置可能包含上游令牌，只保存在运行数据目录
 /data/adapter-instances.json
+/data/adapter-artifacts/
 
 # 前端项目（Vue + Vite）
 front/node_modules/

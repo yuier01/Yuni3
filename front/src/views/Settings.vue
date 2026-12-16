@@ -6,10 +6,19 @@ const config = ref(null)
 const loading = ref(false)
 const error = ref('')
 
-onMounted(async () => {
+async function loadConfig() {
   loading.value = true
-  try { config.value = await getAllConfig() } catch (e) { error.value = e.message || '加载失败' } finally { loading.value = false }
-})
+  error.value = ''
+  try {
+    config.value = await getAllConfig()
+  } catch (e) {
+    error.value = e.message || '加载配置失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadConfig)
 
 function get(obj, path) {
   const keys = path.split('.')
@@ -89,25 +98,25 @@ const sections = computed(() => [
   <div class="flex flex-col min-h-0 h-full">
     <div class="shrink-0">
       <h2 class="text-xl 2xl:text-2xl font-bold text-pink-800 mb-2">⚙ 系统设置</h2>
-      <p class="text-sm 2xl:text-base text-pink-400 mb-6">当前运行配置（敏感字段已脱敏）</p>
+      <p class="text-sm text-pink-700 mb-6">当前运行配置（敏感字段已脱敏，仅供查看）</p>
     </div>
 
-    <div v-if="loading" class="yuni-card"><div class="flex items-center gap-3 text-pink-400 py-6"><span class="animate-pulse text-xl">🌸</span><span class="text-base">加载配置中...</span></div></div>
-    <div v-else-if="error" class="yuni-card"><div class="flex items-center justify-between py-4"><span class="text-pink-500 text-base">⚠ {{ error }}</span><button class="px-4 py-1.5 rounded-lg bg-pink-100 text-pink-600 font-medium hover:bg-pink-200 transition-colors" @click="onMounted">重试</button></div></div>
+    <div v-if="loading" class="yuni-card"><div class="flex items-center gap-3 text-pink-700 py-6"><span class="animate-pulse text-xl">🌸</span><span class="text-base">加载配置中...</span></div></div>
+    <div v-else-if="error" class="yuni-card"><div class="flex flex-wrap items-center justify-between gap-3 py-4"><span class="text-rose-800 text-base" role="alert">⚠ {{ error }}</span><button type="button" class="px-4 py-1.5 rounded-lg bg-white text-rose-700 font-medium hover:bg-rose-50 transition-colors" @click="loadConfig">重试</button></div></div>
 
     <template v-else-if="config">
       <div class="flex-1 overflow-y-auto min-h-0 space-y-6">
         <div v-for="sec in sections" :key="sec.title" class="yuni-card">
-          <h3 class="flex items-center gap-2.5 text-base 2xl:text-lg font-bold text-pink-700 mb-5 pb-3 border-b border-pink-100">
+          <h3 class="flex items-center gap-2.5 text-base lg:text-lg font-bold text-pink-800 mb-5 pb-3 border-b border-pink-100">
             <span class="text-xl">{{ sec.icon }}</span> {{ sec.title }}
           </h3>
           <div class="space-y-2">
             <div
               v-for="[label, value] in sec.rows" :key="label"
-              class="flex items-center py-2.5 px-4 rounded-xl hover:bg-pink-100/60 transition-all duration-150"
+              class="flex flex-col items-start gap-1 py-2.5 px-3 rounded-xl hover:bg-pink-50 sm:flex-row sm:items-center sm:gap-0 sm:px-4 transition-colors"
             >
-              <span class="text-sm 2xl:text-base text-pink-400 w-40 shrink-0">{{ label }}</span>
-              <span class="text-sm 2xl:text-base text-pink-700 font-mono break-all">{{ value }}</span>
+              <span class="text-sm lg:text-base text-pink-700 w-40 shrink-0">{{ label }}</span>
+              <span class="text-sm lg:text-base text-pink-900 font-mono break-all">{{ value }}</span>
             </div>
           </div>
         </div>

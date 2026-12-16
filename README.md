@@ -77,11 +77,13 @@
 
 通过适配插件引入麦麦实现 AI 聊天能力，麦麦的部署参考 [MaiBot 部署指南](https://docs.mai-mai.org/manual/deployment/) 、 [MaiBot Napcat Adapter 文档](https://docs.mai-mai.org/manual/adapters/napcat.html)
 
+### 管理控制台
+
+`front/` 是 Yuni3 的 Vue 3 管理控制台，覆盖运行概览、群聊与群插件管理、适配器实例/制品、已安装插件、SQLite/Redis 只读浏览和系统配置查看。启动、测试、接口约定与已知边界见 [front/README.md](front/README.md)，迭代优先级见 [front/docs/ROADMAP.md](front/docs/ROADMAP.md)。
+
 ## TODO
 
 * 引入持续对话特性，为插件提供更强大的能力
-
-* 开发可视化管理界面
 
 * 插件市场的设计与实现
 

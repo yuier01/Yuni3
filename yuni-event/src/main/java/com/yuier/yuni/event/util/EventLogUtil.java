@@ -113,14 +113,25 @@ public class EventLogUtil {
 
     /** null-safe：API 查询失败时回退到群号 */
     private static String safeGroupName(Long groupId) {
-        BotGroupInfo gi = getYuniBot().getGroupInfo(String.valueOf(groupId)).orElse(null);
-        return gi != null ? gi.getGroupName() : String.valueOf(groupId);
+        try {
+            BotGroupInfo gi = getYuniBot().getGroupInfo(String.valueOf(groupId)).orElse(null);
+            return gi != null && gi.getGroupName() != null ? gi.getGroupName() : String.valueOf(groupId);
+        } catch (RuntimeException e) {
+            // Managed adapters no longer expose a global YuniBot bean. Logging must
+            // never prevent an incoming event from being persisted or dispatched.
+            return String.valueOf(groupId);
+        }
     }
 
     /** null-safe：API 查询失败时回退到 QQ 号 */
     private static String safeUserName(Long userId) {
-        BotUserInfo ui = getYuniBot().getUserInfo(String.valueOf(userId)).orElse(null);
-        return ui != null ? ui.getNickname() : String.valueOf(userId);
+        try {
+            BotUserInfo ui = getYuniBot().getUserInfo(String.valueOf(userId)).orElse(null);
+            return ui != null && ui.getNickname() != null ? ui.getNickname() : String.valueOf(userId);
+        } catch (RuntimeException e) {
+            // Same rationale as safeGroupName: logging must not block persistence.
+            return String.valueOf(userId);
+        }
     }
 
     /**

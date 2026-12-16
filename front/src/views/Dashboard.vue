@@ -1,16 +1,19 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import { getBotStatus, getDashboardStats, getSystemInfo } from '../api/dashboard'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { getDashboardStats, getSystemInfo } from '../api/dashboard'
+import { useBotStatus } from '../composables/useBotStatus'
 
-const botStatus = ref(null)
 const dashboardStats = ref(null)
 const systemInfo = ref(null)
+const statsLoading = ref(false)
+const systemLoading = ref(false)
+const statsError = ref('')
+const systemError = ref('')
+const lastUpdated = ref(null)
+let timer = null
+let mounted = true
 
-onMounted(async () => {
-  try { botStatus.value = await getBotStatus() } catch (e) { /* 保持 null */ }
-  try { dashboardStats.value = await getDashboardStats() } catch (e) { /* 保持 null */ }
-  try { systemInfo.value = await getSystemInfo() } catch (e) { /* 保持 null */ }
-})
+const { botStatus, statusLoading, statusError, refreshBotStatus } = useBotStatus(30000)
 
 const stats = [
   { icon: '🐧', key: 'group_count', label: '接入群组' },
@@ -20,154 +23,198 @@ const stats = [
 ]
 
 function statValue(key) {
-  if (!dashboardStats.value) return '--'
-  return dashboardStats.value[key] || '--'
+  const value = dashboardStats.value?.[key]
+  return value === null || value === undefined || value === '' ? '--' : value
 }
 
-function parseBytes(str) {
-  if (!str) return 0
-  const num = parseFloat(str)
-  if (str.endsWith('T')) return num * 1024 * 1024 * 1024 * 1024
-  if (str.endsWith('G')) return num * 1024 * 1024 * 1024
-  if (str.endsWith('M')) return num * 1024 * 1024
-  if (str.endsWith('K')) return num * 1024
-  return num
+function parseBytes(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+  if (!value) return 0
+  const match = String(value).trim().match(/^([\d.]+)\s*([KMGT]?)i?B?$/i)
+  if (!match) return 0
+  const num = Number(match[1])
+  const exponent = { '': 0, K: 1, M: 2, G: 3, T: 4 }[match[2].toUpperCase()] ?? 0
+  return Number.isFinite(num) ? num * 1024 ** exponent : 0
 }
 
-function heapPercent() {
-  const used = parseBytes(systemInfo.value?.used_ram)
-  const max = parseBytes(systemInfo.value?.total_ram_max)
-  return max > 0 ? Math.min(100, (used / max) * 100) : 0
+function percent(used, total) {
+  const u = parseBytes(used)
+  const t = parseBytes(total)
+  return t > 0 ? Math.min(100, Math.max(0, (u / t) * 100)) : 0
 }
 
-function diskPercent() {
-  const used = parseBytes(systemInfo.value?.disk_used)
-  const total = parseBytes(systemInfo.value?.disk_total)
-  return total > 0 ? Math.min(100, (used / total) * 100) : 0
+const memoryPercent = computed(() => percent(systemInfo.value?.used_ram, systemInfo.value?.total_ram_max))
+const diskPercent = computed(() => percent(systemInfo.value?.disk_used, systemInfo.value?.disk_total))
+const lastUpdatedText = computed(() => lastUpdated.value
+  ? lastUpdated.value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  : '--')
+const hasError = computed(() => !!(statsError.value || systemError.value || statusError.value))
+
+async function loadStats(showLoading = false) {
+  if (showLoading) statsLoading.value = true
+  try {
+    dashboardStats.value = await getDashboardStats()
+    statsError.value = ''
+  } catch (e) {
+    statsError.value = e.message || '加载统计数据失败'
+  } finally {
+    statsLoading.value = false
+  }
 }
+
+async function loadSystem(showLoading = false) {
+  if (showLoading) systemLoading.value = true
+  try {
+    systemInfo.value = await getSystemInfo()
+    systemError.value = ''
+  } catch (e) {
+    systemError.value = e.message || '加载系统资源失败'
+  } finally {
+    systemLoading.value = false
+  }
+}
+
+async function loadAll(showLoading = false) {
+  await Promise.allSettled([loadStats(showLoading), loadSystem(showLoading), refreshBotStatus(true)])
+  if (mounted) lastUpdated.value = new Date()
+}
+
+onMounted(() => {
+  loadAll(true)
+  timer = setInterval(() => loadAll(false), 30000)
+})
+
+onUnmounted(() => {
+  mounted = false
+  clearInterval(timer)
+})
 </script>
 
 <template>
-  <div>
-    <h2 class="text-xl 2xl:text-2xl font-bold text-pink-800 mb-6">🌸 今日概览</h2>
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-bold text-pink-900 lg:text-2xl">🌸 今日概览</h2>
+        <p class="mt-1 text-xs text-pink-600">每 30 秒自动更新 · 最近更新 {{ lastUpdatedText }}</p>
+      </div>
+      <button
+        type="button"
+        class="rounded-lg border border-pink-200 bg-white/80 px-3 py-2 text-sm font-medium text-pink-800 hover:bg-pink-50 disabled:opacity-60"
+        :disabled="statsLoading || systemLoading || statusLoading"
+        @click="loadAll(true)"
+      >{{ statsLoading || systemLoading ? '刷新中…' : '刷新数据' }}</button>
+    </div>
+
+    <div v-if="hasError" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
+      <span>部分数据加载失败：{{ statsError || systemError || statusError }}</span>
+      <button type="button" class="rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100" @click="loadAll(true)">重试</button>
+    </div>
 
     <!-- 统计卡片 -->
-    <div class="grid grid-cols-4 gap-4 mb-8">
-      <div v-for="s in stats" :key="s.label" class="yuni-card">
-        <div class="text-3xl mb-1">{{ s.icon }}</div>
-        <div class="text-2xl font-bold text-pink-700">{{ statValue(s.key) }}</div>
-        <div class="text-sm 2xl:text-base text-pink-400">{{ s.label }}</div>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" :class="{ 'animate-pulse': statsLoading && !dashboardStats }">
+      <div v-for="s in stats" :key="s.key" class="yuni-card">
+        <div class="mb-2 text-2xl" aria-hidden="true">{{ s.icon }}</div>
+        <div class="text-2xl font-bold text-pink-800">{{ statValue(s.key) }}</div>
+        <div class="mt-1 text-sm text-pink-700">{{ s.label }}</div>
       </div>
     </div>
 
-    <!-- Bot 状态 + 系统资源 -->
-    <div class="grid grid-cols-2 gap-4 mb-8">
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <!-- Bot 状态 -->
-      <div class="yuni-card">
-        <h3 class="text-sm 2xl:text-base font-medium text-pink-500 mb-4 uppercase tracking-wider">🤖 Bot 状态</h3>
-        <div class="space-y-3 text-sm 2xl:text-base">
-          <div class="flex justify-between">
-            <span class="text-pink-400">连接状态</span>
-            <span class="text-pink-700 flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full" :class="botStatus?.online ? 'bg-green-400' : 'bg-gray-300'"></span>
-              {{ botStatus?.status_text || '--' }}
+      <section class="yuni-card" aria-labelledby="bot-status-title">
+        <div class="mb-4 flex items-center justify-between gap-3">
+          <h3 id="bot-status-title" class="text-sm font-semibold tracking-wide text-pink-800 lg:text-base">🤖 Bot 状态</h3>
+          <span class="text-xs text-pink-600">{{ statusLoading ? '检查中…' : '每 30 秒检查' }}</span>
+        </div>
+        <div class="space-y-3 text-sm lg:text-base">
+          <div class="flex items-center justify-between gap-4">
+            <span class="text-pink-700">连接状态</span>
+            <span class="flex items-center gap-1.5 font-medium text-pink-900">
+              <span class="h-2 w-2 rounded-full" :class="botStatus?.online ? 'bg-emerald-500' : 'bg-slate-400'"></span>
+              {{ statusError ? '状态不可用' : (botStatus?.status_text || '--') }}
             </span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-pink-400">QQ</span>
-            <span class="text-pink-700">{{ botStatus?.bot_id || '--' }}</span>
+          <div class="flex justify-between gap-4">
+            <span class="text-pink-700">QQ</span>
+            <span class="font-mono text-pink-900">{{ botStatus?.bot_id || '--' }}</span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-pink-400">昵称</span>
-            <span class="text-pink-700">{{ botStatus?.nickname || '--' }}</span>
+          <div class="flex justify-between gap-4">
+            <span class="text-pink-700">昵称</span>
+            <span class="text-pink-900">{{ botStatus?.nickname || '--' }}</span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-pink-400">协议</span>
-            <span class="text-pink-700">{{ botStatus?.protocol || '--' }}</span>
+          <div class="flex justify-between gap-4">
+            <span class="text-pink-700">协议</span>
+            <span class="text-pink-900">{{ botStatus?.protocol || '--' }}</span>
           </div>
         </div>
-      </div>
+      </section>
 
       <!-- 系统资源 -->
-      <div class="yuni-card">
-        <h3 class="text-sm 2xl:text-base font-medium text-pink-500 mb-4 uppercase tracking-wider">📊 系统资源</h3>
-        <div class="space-y-3 text-sm 2xl:text-base">
+      <section class="yuni-card" aria-labelledby="system-resource-title">
+        <div class="mb-4 flex items-center justify-between gap-3">
+          <h3 id="system-resource-title" class="text-sm font-semibold tracking-wide text-pink-800 lg:text-base">📊 系统资源</h3>
+          <span class="text-xs text-pink-600">{{ systemLoading ? '读取中…' : '宿主机视角' }}</span>
+        </div>
+        <div class="space-y-3 text-sm lg:text-base">
           <div>
-            <div class="flex justify-between mb-1">
-              <span class="text-pink-400">物理内存</span>
-              <span class="text-pink-700">{{ systemInfo?.used_ram || '--' }} / {{ systemInfo?.total_ram_max || '--' }}</span>
+            <div class="mb-1 flex justify-between gap-3">
+              <span class="text-pink-700">物理内存</span>
+              <span class="text-pink-900">{{ systemInfo?.used_ram || '--' }} / {{ systemInfo?.total_ram_max || '--' }}</span>
             </div>
-            <div class="h-2 rounded-full bg-pink-100 overflow-hidden">
-              <div
-                class="h-full rounded-full" :style="{ width: heapPercent() + '%', background: 'linear-gradient(90deg,#f48fb1,#ec407a)' }"
-              ></div>
+            <div class="h-2 overflow-hidden rounded-full bg-pink-100" role="progressbar" aria-label="物理内存使用率" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(memoryPercent)">
+              <div class="h-full rounded-full bg-gradient-to-r from-pink-400 to-pink-600" :style="{ width: memoryPercent + '%' }"></div>
             </div>
           </div>
           <div>
-            <div class="flex justify-between mb-1">
-              <span class="text-pink-400">磁盘 (data/)</span>
-              <span class="text-pink-700">{{ systemInfo?.disk_used || '--' }} / {{ systemInfo?.disk_total || '--' }}</span>
+            <div class="mb-1 flex justify-between gap-3">
+              <span class="text-pink-700">磁盘 (data/)</span>
+              <span class="text-pink-900">{{ systemInfo?.disk_used || '--' }} / {{ systemInfo?.disk_total || '--' }}</span>
             </div>
-            <div class="h-2 rounded-full bg-pink-100 overflow-hidden">
-              <div
-                class="h-full rounded-full" :style="{ width: diskPercent() + '%', background: 'linear-gradient(90deg,#f48fb1,#ec407a)' }"
-              ></div>
+            <div class="h-2 overflow-hidden rounded-full bg-pink-100" role="progressbar" aria-label="磁盘使用率" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(diskPercent)">
+              <div class="h-full rounded-full bg-gradient-to-r from-pink-400 to-pink-600" :style="{ width: diskPercent + '%' }"></div>
             </div>
           </div>
-          <div class="flex justify-between">
-            <span class="text-pink-400">CPU</span>
-            <span class="text-pink-700">{{ systemInfo?.cpu_usage || '--' }}</span>
+          <div class="flex justify-between gap-4">
+            <span class="text-pink-700">CPU</span>
+            <span class="text-pink-900">{{ systemInfo?.cpu_usage || '--' }}</span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-pink-400">数据库</span>
-            <span class="text-pink-700">{{ systemInfo?.db_info || '--' }}</span>
+          <div class="flex justify-between gap-4">
+            <span class="text-pink-700">数据库</span>
+            <span class="text-pink-900">{{ systemInfo?.db_info || '--' }}</span>
           </div>
         </div>
-      </div>
+      </section>
     </div>
 
     <!-- 关于 Yuni -->
-    <div class="yuni-card relative overflow-hidden">
+    <section class="yuni-card relative overflow-hidden" aria-labelledby="about-title">
       <div
         class="absolute inset-0 opacity-10"
         style="background:
           radial-gradient(ellipse at 10% 30%, #f8bbd0 0%, transparent 60%),
           radial-gradient(ellipse at 90% 70%, #f48fb1 0%, transparent 50%);"
+        aria-hidden="true"
       ></div>
       <div class="relative">
-        <h3 class="text-sm 2xl:text-base font-medium text-pink-500 mb-4 uppercase tracking-wider">🌸 关于 Yuni</h3>
-        <p class="text-sm 2xl:text-base text-pink-700 leading-relaxed mb-5">
-          Yuni 是一个基于 Spring Boot 的跨平台 QQ 聊天机器人框架，
-          支持插件热加载与卸载，拥有强大的命令解析与事件分发系统。
-          她温柔、可爱，是你群聊里最贴心的小助手 ✨
+        <h3 id="about-title" class="mb-4 text-sm font-semibold tracking-wide text-pink-800 lg:text-base">🌸 关于 Yuni</h3>
+        <p class="mb-5 text-sm leading-relaxed text-pink-900 lg:text-base">
+          Yuni 是一个基于 Spring Boot 的跨平台 QQ 聊天机器人框架，支持插件热加载与卸载，拥有命令解析与事件分发系统。
         </p>
-        <div class="grid grid-cols-2 gap-3 text-sm 2xl:text-base">
-          <a href="https://github.com/yuier01/Yuni3" target="_blank"
-            class="flex items-center gap-2 px-3 py-2 rounded-xl bg-pink-50/80
-                   text-pink-600 hover:bg-pink-100 hover:text-pink-700 transition-colors">
-            <span class="text-lg">📦</span>
-            <span>Yuni3 后端</span>
+        <div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:text-base">
+          <a href="https://github.com/yuier01/Yuni3" target="_blank" rel="noreferrer" class="flex items-center gap-2 rounded-xl bg-pink-50/80 px-3 py-2 text-pink-800 transition-colors hover:bg-pink-100">
+            <span class="text-lg" aria-hidden="true">📦</span><span>Yuni3 后端</span>
           </a>
-          <a href="https://github.com/yuier01/Yuni3-plugin-repo" target="_blank"
-            class="flex items-center gap-2 px-3 py-2 rounded-xl bg-pink-50/80
-                   text-pink-600 hover:bg-pink-100 hover:text-pink-700 transition-colors">
-            <span class="text-lg">🧩</span>
-            <span>插件仓库</span>
+          <a href="https://github.com/yuier01/Yuni3-plugin-repo" target="_blank" rel="noreferrer" class="flex items-center gap-2 rounded-xl bg-pink-50/80 px-3 py-2 text-pink-800 transition-colors hover:bg-pink-100">
+            <span class="text-lg" aria-hidden="true">🧩</span><span>插件仓库</span>
           </a>
-          <a href="https://github.com/yuier01/Yuni-front" target="_blank"
-            class="flex items-center gap-2 px-3 py-2 rounded-xl bg-pink-50/80
-                   text-pink-600 hover:bg-pink-100 hover:text-pink-700 transition-colors">
-            <span class="text-lg">🎨</span>
-            <span>Yuni 前端</span>
+          <a href="https://github.com/yuier01/Yuni-front" target="_blank" rel="noreferrer" class="flex items-center gap-2 rounded-xl bg-pink-50/80 px-3 py-2 text-pink-800 transition-colors hover:bg-pink-100">
+            <span class="text-lg" aria-hidden="true">🎨</span><span>Yuni 前端</span>
           </a>
-          <a href="https://yuni.yuier.com" target="_blank"
-            class="flex items-center gap-2 px-3 py-2 rounded-xl bg-pink-50/80
-                   text-pink-600 hover:bg-pink-100 hover:text-pink-700 transition-colors">
-            <span class="text-lg">📖</span>
-            <span>使用文档</span>
+          <a href="https://yuni.yuier.com" target="_blank" rel="noreferrer" class="flex items-center gap-2 rounded-xl bg-pink-50/80 px-3 py-2 text-pink-800 transition-colors hover:bg-pink-100">
+            <span class="text-lg" aria-hidden="true">📖</span><span>使用文档</span>
           </a>
         </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>

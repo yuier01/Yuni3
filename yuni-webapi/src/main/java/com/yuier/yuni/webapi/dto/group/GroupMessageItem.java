@@ -12,6 +12,8 @@ import java.util.Map;
 @Data
 @AllArgsConstructor
 public class GroupMessageItem {
+    /** OneBot 消息 ID；用于管理端列表 key 和实时/历史去重 */
+    private Long messageId;
     /** 发送者名称 */
     private String senderName;
     /** 消息文本（raw_message 回退，纯文本时直接可用） */

@@ -35,6 +35,7 @@ public class WsMessagePushService {
             List<Map<String, Object>> segments = parseSegments(event.getRawJson());
             imageRkeyService.refreshSegments(segments);
             GroupMessageItem item = new GroupMessageItem(
+                    event.getMessageId(),
                     event.getSenderName(),
                     event.getRawMessage() != null ? event.getRawMessage() : "",
                     LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
