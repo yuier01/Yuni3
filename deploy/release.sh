@@ -31,7 +31,9 @@ start_container() {
   local env_args=()
   if [[ -f "$DEPLOY_DIR/config/admin.env" ]]; then env_args=(--env-file "$DEPLOY_DIR/config/admin.env"); fi
   docker run -d --name "$CONTAINER" --restart always \
-    -p 11451:80 -p 11452:11452 -p 11533:3005 \
+    --network yuni3-net -e SPRING_DATA_REDIS_HOST=yuni3-redis \
+    --env-file "$DEPLOY_DIR/config/redis.env" \
+    -p 11451:80 -p 11533:3005 \
     -e JAVA_OPTS="-Dhttps.proxyHost=192.168.0.102 -Dhttps.proxyPort=7897 -Dhttp.proxyHost=192.168.0.102 -Dhttp.proxyPort=7897 -DnonProxyHosts=localhost|127.0.0.1|192.168.*|10.*|172.*|175.27.222.170" \
     -e HTTP_PROXY=http://192.168.0.102:7897 -e HTTPS_PROXY=http://192.168.0.102:7897 \
     -e NO_PROXY=localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,175.27.222.170 \
@@ -59,6 +61,17 @@ wait_ready() {
 
 echo "[release] start $STAMP host=$HOST_IMAGE adapter=$ADAPTER_IMAGE"
 docker pull "$HOST_IMAGE"
+# Redis 是独立持久化服务，不随宿主容器重建。
+docker network inspect yuni3-net >/dev/null 2>&1 || docker network create yuni3-net >/dev/null
+if ! docker ps --format '{{.Names}}' | grep -qx yuni3-redis; then
+  docker image inspect redis:8-alpine >/dev/null 2>&1 || docker pull redis:8-alpine >/dev/null
+  docker rm -f yuni3-redis >/dev/null 2>&1 || true
+  docker run -d --name yuni3-redis --restart always --network yuni3-net --network-alias yuni3-redis \
+    -v "$DEPLOY_DIR/redis:/data" \
+    -v "$DEPLOY_DIR/config/redis.conf:/usr/local/etc/redis/redis.conf:ro" \
+    redis:8-alpine redis-server /usr/local/etc/redis/redis.conf >/dev/null
+  echo "[release] started persistent Redis container yuni3-redis"
+fi
 # 仅首次部署用宿主镜像内随版本构建的 OneBot jar 做种子；之后保留已独立安装的
 # 适配器制品，避免每次宿主升级重复写入同版本不同摘要的 jar。
 if [[ ! -s "$ADAPTER_FILE" ]]; then
