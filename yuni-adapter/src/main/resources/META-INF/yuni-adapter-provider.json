@@ -1,6 +1,6 @@
 {
   "id": "onebot-adapter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "protocol_type": "onebot",
   "provider_class": "com.yuier.yuni.adapter.onebot.managed.OneBotAdapterExtension"
 }
