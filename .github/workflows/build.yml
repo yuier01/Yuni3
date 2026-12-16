@@ -8,6 +8,9 @@ on:
       - 'front/**'
       - 'pom.xml'
       - 'Dockerfile'
+      - 'Dockerfile.adapter'
+      - 'deploy.sh'
+      - 'deploy/**'
       - '.github/workflows/build.yml'
   workflow_dispatch:
 
