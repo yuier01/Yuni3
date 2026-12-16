@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getAdminToken, setAdminToken } from '../api/request'
+import { setAdminToken } from '../api/request'
 import { useBotStatus } from '../composables/useBotStatus'
 
 const route = useRoute()
@@ -15,13 +15,6 @@ const navItems = [
   { path: '/database', label: '数据库', icon: '📊' },
   { path: '/settings', label: '系统设置', icon: '⚙' },
 ]
-
-const tokenDraft = ref(getAdminToken())
-const tokenSaved = ref(false)
-const authRequired = ref(false)
-const tokenInput = ref(null)
-let savedTimer = null
-let reloadTimer = null
 
 const { botStatus, statusLoading, statusError } = useBotStatus(15000)
 
@@ -44,28 +37,7 @@ function isActive(item) {
   return item.path === '/' ? route.path === '/' : route.path.startsWith(item.path)
 }
 
-function saveToken() {
-  const next = tokenDraft.value.trim()
-  const changed = next !== getAdminToken()
-  setAdminToken(next)
-  tokenSaved.value = true
-  authRequired.value = false
-  clearTimeout(savedTimer)
-  savedTimer = setTimeout(() => { tokenSaved.value = false }, 1800)
-  // Every page fetches its own data on mount. Reloading is the only way to
-  // guarantee views with failed requests also retry with the new token.
-  if (changed) {
-    clearTimeout(reloadTimer)
-    reloadTimer = setTimeout(() => window.location.reload(), 350)
-  }
-}
-
-function focusTokenInput() {
-  tokenInput.value?.focus()
-}
-
 function onUnauthorized() {
-  authRequired.value = true
   setAdminToken('')
   router.replace({ name: 'token-gate', query: { redirect: route.fullPath } })
 }
@@ -73,8 +45,6 @@ function onUnauthorized() {
 onMounted(() => window.addEventListener('yuni:unauthorized', onUnauthorized))
 onUnmounted(() => {
   window.removeEventListener('yuni:unauthorized', onUnauthorized)
-  clearTimeout(savedTimer)
-  clearTimeout(reloadTimer)
 })
 </script>
 
@@ -111,26 +81,6 @@ onUnmounted(() => {
         </router-link>
       </nav>
 
-      <div class="space-y-2 px-3 pb-3 md:px-4 md:pb-4">
-        <label class="block text-[11px] text-pink-700" for="admin-token">管理令牌（可选，仅保存在本机浏览器）</label>
-        <div class="flex gap-1.5">
-          <input
-            id="admin-token"
-            ref="tokenInput"
-            v-model="tokenDraft"
-            type="password"
-            autocomplete="off"
-            placeholder="X-Admin-Token"
-            class="min-w-0 flex-1 rounded-lg border border-pink-300 bg-white/90 px-2 py-1.5 text-xs text-pink-900 placeholder-pink-400 focus:border-pink-500"
-            @keyup.enter="saveToken"
-          />
-          <button class="rounded-lg bg-pink-100 px-2.5 py-1.5 text-xs font-medium text-pink-800 hover:bg-pink-200" type="button" @click="saveToken">保存</button>
-        </div>
-        <p class="text-[11px]" :class="tokenSaved ? 'text-emerald-700' : authRequired ? 'text-rose-700' : 'text-pink-600'" role="status">
-          {{ tokenSaved ? '已保存，正在应用新令牌…' : authRequired ? '认证失败，请填写有效的管理令牌' : '仅后端配置了 yuni.admin.token 时需要填写' }}
-        </p>
-      </div>
-
       <div class="hidden px-5 pb-6 md:block">
         <div class="flex items-center gap-2 text-xs text-pink-700" role="status" :title="statusError || undefined">
           <span class="h-2 w-2 rounded-full" :class="statusDotClass"></span>
@@ -140,14 +90,6 @@ onUnmounted(() => {
     </aside>
 
     <main class="flex min-w-0 flex-1 flex-col p-3 sm:p-5 lg:p-8 md:h-dvh md:overflow-y-auto">
-      <div
-        v-if="authRequired"
-        class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
-        role="alert"
-      >
-        <span>管理接口认证失败，当前数据可能无法加载。请填写有效的管理令牌。</span>
-        <button class="rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100" type="button" @click="focusTokenInput">去填写令牌</button>
-      </div>
       <router-view />
     </main>
   </div>

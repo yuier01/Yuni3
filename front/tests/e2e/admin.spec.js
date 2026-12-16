@@ -51,6 +51,27 @@ test('requires a verified admin token on the dedicated gate before entering the 
   expect(headers).toContain('valid-token')
 })
 
+test('keeps the admin token out of the sidebar and maintains it under panel settings', async ({ page }) => {
+  await mockAdmin(page, {
+    '/admin/settings/all': ok({ bot: { qq: '10001' }, yuni: { protocol: { type: 'onebot' } } }),
+    '/admin/adapter/list': ok([]),
+  })
+  await page.goto('/settings')
+  await expect(page.locator('aside').getByText('管理令牌', { exact: false })).toHaveCount(0)
+  await expect(page.locator('#admin-token')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: /系统设置/ })).toBeVisible()
+
+  await page.getByRole('tab', { name: /面板设置/ }).click()
+  await page.getByLabel('更换管理令牌').fill('rotated-valid-token')
+  await page.getByRole('button', { name: '验证并更新' }).click()
+  await expect(page.getByText('管理令牌已验证并更新到当前浏览器')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('yuni.admin.token'))).toBe('rotated-valid-token')
+
+  await page.getByRole('button', { name: '清除本机令牌并退出登录' }).click()
+  await expect(page).toHaveURL(/\/login/)
+  expect(await page.evaluate(() => localStorage.getItem('yuni.admin.token'))).toBeNull()
+})
+
 const flatPlugins = [
   {
     full_id: 'demo/Alpha', artifact_id: 'demo', name: 'Alpha 演示插件', description: '用于界面回归测试',
