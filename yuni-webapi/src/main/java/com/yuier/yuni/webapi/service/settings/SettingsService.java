@@ -7,6 +7,9 @@ import org.springframework.stereotype.Service;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.InputStream;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 /**
@@ -19,6 +22,10 @@ public class SettingsService {
 
     @Value("${spring.profiles.active:}")
     private String activeProfile;
+
+    /** Spring Boot 实际使用的外部配置文件或目录，例如 ./config/application-prod.yml。 */
+    @Value("${spring.config.location:}")
+    private String configLocation;
 
     /**
      * 获取 application.yml 配置内容（已脱敏）。
@@ -33,15 +40,81 @@ public class SettingsService {
             for (String profile : activeProfile.split(",")) {
                 String profileFile = "application-" + profile.trim() + ".yml";
                 try {
-                    merged.putAll(loadYaml(profileFile));
+                    merge(merged, loadYaml(profileFile));
                 } catch (Exception e) {
                     log.debug("无 profile 配置文件: {}", profileFile);
                 }
             }
         }
 
+        // 生产镜像通过 --spring.config.location 使用挂载的外部 YAML；
+        // 它不在 classpath 中，必须单独读取，否则设置页只能看到空对象。
+        if (configLocation != null && !configLocation.isBlank()) {
+            for (String location : configLocation.split(",")) {
+                merge(merged, loadLocation(location.trim()));
+            }
+        }
+
         maskSensitive(merged);
         return merged;
+    }
+
+    private Map<String, Object> loadLocation(String raw) {
+        String location = raw;
+        if (location.startsWith("optional:")) {
+            location = location.substring("optional:".length());
+        }
+        if (location.isBlank()) {
+            return Map.of();
+        }
+        try {
+            if (location.startsWith("classpath:")) {
+                return loadYaml(location.substring("classpath:".length()).replaceFirst("^/+", ""));
+            }
+            Path path = location.startsWith("file:")
+                    ? Path.of(URI.create(location))
+                    : Path.of(location);
+            if (Files.isDirectory(path)) {
+                Map<String, Object> merged = new LinkedHashMap<>();
+                merge(merged, loadPath(path.resolve("application.yml")));
+                if (activeProfile != null) {
+                    for (String profile : activeProfile.split(",")) {
+                        merge(merged, loadPath(path.resolve("application-" + profile.trim() + ".yml")));
+                    }
+                }
+                return merged;
+            }
+            return loadPath(path);
+        } catch (Exception e) {
+            log.debug("读取外部配置失败: {}", raw, e);
+            return Map.of();
+        }
+    }
+
+    private Map<String, Object> loadPath(Path path) {
+        if (!Files.isRegularFile(path)) {
+            return Map.of();
+        }
+        try (InputStream in = Files.newInputStream(path)) {
+            Map<String, Object> data = new Yaml().load(in);
+            return data != null ? data : Map.of();
+        } catch (Exception e) {
+            log.debug("读取配置文件失败: {}", path, e);
+            return Map.of();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void merge(Map<String, Object> target, Map<String, Object> source) {
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            Object incoming = entry.getValue();
+            Object existing = target.get(entry.getKey());
+            if (incoming instanceof Map<?, ?> incomingMap && existing instanceof Map<?, ?> existingMap) {
+                merge((Map<String, Object>) existingMap, (Map<String, Object>) incomingMap);
+            } else {
+                target.put(entry.getKey(), incoming);
+            }
+        }
     }
 
     @SuppressWarnings("unchecked")

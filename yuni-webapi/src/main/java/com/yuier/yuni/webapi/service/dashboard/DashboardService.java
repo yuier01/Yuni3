@@ -16,6 +16,9 @@ import org.springframework.stereotype.Service;
 
 import java.io.File;
 import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 
 /**
  * 首页 Dashboard 数据服务。
@@ -74,9 +77,18 @@ public class DashboardService {
         // 物理内存
         com.sun.management.OperatingSystemMXBean osBean =
                 (com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
-        long totalRam = osBean.getTotalMemorySize();
-        long freeRam = osBean.getFreeMemorySize();
-        long usedRam = totalRam - freeRam;
+        long totalRam;
+        long usedRam;
+        MemoryUsage linuxMemory = readLinuxMemory(Path.of("/proc/meminfo"));
+        if (linuxMemory != null) {
+            totalRam = linuxMemory.total();
+            usedRam = linuxMemory.used();
+        } else {
+            totalRam = osBean.getTotalMemorySize();
+            // getFreeMemorySize 在 Linux 上是 MemFree，不包含可回收页缓存，
+            // 会把缓存误算为已用；Linux 优先使用 MemAvailable 计算真实占用。
+            usedRam = totalRam - osBean.getFreeMemorySize();
+        }
 
         // CPU
         double cpuLoad = osBean.getCpuLoad();
@@ -99,6 +111,42 @@ public class DashboardService {
     }
 
     // ==================== 私有辅助方法 ====================
+
+    record MemoryUsage(long used, long total) {
+    }
+
+    /**
+     * Linux 的 MemAvailable 已把可回收缓存计算在内，与 fastfetch 等系统工具口径一致。
+     */
+    static MemoryUsage readLinuxMemory(Path meminfo) {
+        if (!Files.isRegularFile(meminfo)) {
+            return null;
+        }
+        try {
+            List<String> lines = Files.readAllLines(meminfo);
+            long totalKb = -1;
+            long availableKb = -1;
+            for (String line : lines) {
+                if (line.startsWith("MemTotal:")) {
+                    totalKb = parseKb(line);
+                } else if (line.startsWith("MemAvailable:")) {
+                    availableKb = parseKb(line);
+                }
+            }
+            if (totalKb > 0 && availableKb >= 0) {
+                long total = totalKb * 1024;
+                return new MemoryUsage(Math.max(0, total - availableKb * 1024), total);
+            }
+        } catch (Exception ignored) {
+            // 非 Linux 或受限环境回退到 OperatingSystemMXBean
+        }
+        return null;
+    }
+
+    private static long parseKb(String line) {
+        String value = line.substring(line.indexOf(':') + 1).trim().split("\\s+")[0];
+        return Long.parseLong(value);
+    }
 
     /**
      * 获取接入群组数。
@@ -146,8 +194,8 @@ public class DashboardService {
         if (bytes < 1024) return bytes + "B";
         if (bytes < 1024L * 1024) return String.format("%.0fK", bytes / 1024.0);
         if (bytes < 1024L * 1024 * 1024) return String.format("%.0fM", bytes / (1024.0 * 1024));
-        if (bytes < 1024L * 1024 * 1024 * 1024) return String.format("%.1fG", bytes / (1024.0 * 1024 * 1024));
-        return String.format("%.1fT", bytes / (1024.0 * 1024 * 1024 * 1024));
+        if (bytes < 1024L * 1024 * 1024 * 1024) return String.format("%.2fG", bytes / (1024.0 * 1024 * 1024));
+        return String.format("%.2fT", bytes / (1024.0 * 1024 * 1024 * 1024));
     }
 
     private String statusText(BotStatus status) {
