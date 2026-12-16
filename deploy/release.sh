@@ -28,11 +28,14 @@ trap cleanup EXIT
 
 start_container() {
   local image="$1"
+  local env_args=()
+  if [[ -f "$DEPLOY_DIR/config/admin.env" ]]; then env_args=(--env-file "$DEPLOY_DIR/config/admin.env"); fi
   docker run -d --name "$CONTAINER" --restart always \
     -p 11451:80 -p 11452:11452 -p 11533:3005 \
     -e JAVA_OPTS="-Dhttps.proxyHost=192.168.0.102 -Dhttps.proxyPort=7897 -Dhttp.proxyHost=192.168.0.102 -Dhttp.proxyPort=7897 -DnonProxyHosts=localhost|127.0.0.1|192.168.*|10.*|172.*|175.27.222.170" \
     -e HTTP_PROXY=http://192.168.0.102:7897 -e HTTPS_PROXY=http://192.168.0.102:7897 \
     -e NO_PROXY=localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,175.27.222.170 \
+    "${env_args[@]}" \
     -v "$DEPLOY_DIR/config:/app/config:ro" \
     -v "$DEPLOY_DIR/data:/app/data" \
     -v "$DEPLOY_DIR/logs:/app/logs" \

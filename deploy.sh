@@ -156,11 +156,14 @@ if docker ps -q -f name=yuni3 | grep -q .; then
 fi
 
 echo "[deploy] 启动容器..."
+ENV_ARGS=()
+if [ -f "$DEPLOY_DIR/config/admin.env" ]; then ENV_ARGS=(--env-file "$DEPLOY_DIR/config/admin.env"); fi
 docker run -d \
   --name yuni3 \
   --restart unless-stopped \
   -p 11451:80 \
   -p 11452:11452 \
+  "${ENV_ARGS[@]}" \
   -v "$DEPLOY_DIR/config:/app/config:ro" \
   -v "$DEPLOY_DIR/data:/app/data" \
   -v "$DEPLOY_DIR/logs:/app/logs" \
