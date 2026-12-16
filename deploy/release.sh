@@ -22,7 +22,7 @@ flock -n 9 || { echo "another deployment is running"; exit 75; }
 exec > >(tee -a "$LOG_DIR/release.log") 2>&1
 
 cleanup() {
-  if [[ -n "${adapter_cid:-}" ]]; then docker rm -f "$adapter_cid" >/dev/null 2>&1 || true; fi
+  if [[ -n "${host_cid:-}" ]]; then docker rm -f "$host_cid" >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT
 
@@ -56,9 +56,12 @@ wait_ready() {
 
 echo "[release] start $STAMP host=$HOST_IMAGE adapter=$ADAPTER_IMAGE"
 docker pull "$HOST_IMAGE"
-docker pull "$ADAPTER_IMAGE"
-adapter_cid="$(docker create "$ADAPTER_IMAGE")"
-docker cp "$adapter_cid:/onebot.jar" "$ADAPTER_FILE.new"
+# 自动部署使用宿主镜像内随版本构建的 OneBot jar；独立制品镜像不参与本次拉取，
+# 避免因新 GHCR 包默认私有导致宿主升级失败。独立升级仍可在管理面板安装新制品。
+host_cid="$(docker create "$HOST_IMAGE")"
+docker cp "$host_cid:/app/bundled-adapters/onebot.jar" "$ADAPTER_FILE.new"
+docker rm -f "$host_cid" >/dev/null 2>&1 || true
+unset host_cid
 chmod 644 "$ADAPTER_FILE.new"
 
 old_image_id="$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)"
