@@ -7,6 +7,7 @@ import com.yuier.yuni.adapter.onebot.transport.OneBotTransport;
 import com.yuier.yuni.adapter.onebot.api.group.GroupInfo;
 import com.yuier.yuni.adapter.onebot.api.group.GroupMemberInfo;
 import com.yuier.yuni.adapter.onebot.api.message.GetMessage;
+import com.yuier.yuni.adapter.onebot.api.message.GetImage;
 import com.yuier.yuni.adapter.onebot.api.message.SendGroupMessage;
 import com.yuier.yuni.adapter.onebot.api.message.SendPrivateMessage;
 import com.yuier.yuni.adapter.onebot.api.user.GetStrangerInfo;
@@ -32,7 +33,7 @@ import java.util.stream.Collectors;
 
 @Slf4j
 public class OneBotBot implements YuniBot, MessageSendCapability, GroupQueryCapability,
-        BotStatusCapability, GroupMemberQueryCapability {
+        BotStatusCapability, GroupMemberQueryCapability, ImageUrlQueryCapability {
 
     private final OneBotProperties properties;
     private final OneBotProtocolHandler protocolHandler;
@@ -267,6 +268,27 @@ public class OneBotBot implements YuniBot, MessageSendCapability, GroupQueryCapa
             }, "getMessage", properties.getMaxRetries());
         } catch (Exception e) {
             log.error("[OneBotBot] 获取消息失败: messageId={}", messageId, e);
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public Optional<String> getImageUrl(String file) {
+        if (file == null || file.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            Map<String, Object> params = new HashMap<>();
+            params.put("file", file);
+            String responseJson = transport.sendApiRequest("get_image", params);
+            GetImage image = extractResponseData(responseJson, GetImage.class);
+            if (image == null || image.getUrl() == null || image.getUrl().isBlank()) {
+                return Optional.empty();
+            }
+            return Optional.of(image.getUrl());
+        } catch (Exception e) {
+            // 图片刷新是展示优化，不应影响消息列表返回；服务端会回退到其他刷新方式。
+            log.debug("[OneBotBot] 获取图片 URL 失败: file={}", file, e);
             return Optional.empty();
         }
     }

@@ -1,11 +1,11 @@
 package com.yuier.yuni.webapi.ws;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yuier.yuni.core.event.ws.YuniMessagePushEvent;
 import com.yuier.yuni.webapi.dto.group.GroupMessageItem;
 import com.yuier.yuni.webapi.dto.ws.WsMessage;
-import com.yuier.yuni.webapi.service.group.ImageRkeyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
@@ -27,13 +27,11 @@ public class WsMessagePushService {
 
     private final ChatWebSocketHandler chatHandler;
     private final ObjectMapper objectMapper;
-    private final ImageRkeyService imageRkeyService;
 
     @EventListener
     public void onMessagePush(YuniMessagePushEvent event) {
         try {
             List<Map<String, Object>> segments = parseSegments(event.getRawJson());
-            imageRkeyService.refreshSegments(segments);
             GroupMessageItem item = new GroupMessageItem(
                     event.getMessageId(),
                     event.getSenderName(),
@@ -55,7 +53,14 @@ public class WsMessagePushService {
     private List<Map<String, Object>> parseSegments(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) return List.of();
         try {
-            return objectMapper.readValue(rawJson, new TypeReference<>() {});
+            JsonNode root = objectMapper.readTree(rawJson);
+            // onebot 事件的 rawJson 是完整事件对象；消息段在 message 字段中。
+            // 兼容历史上可能直接传入段数组的调用方。
+            JsonNode message = root.isArray() ? root : root.get("message");
+            if (message == null || !message.isArray()) {
+                return List.of();
+            }
+            return objectMapper.convertValue(message, new TypeReference<>() {});
         } catch (Exception e) {
             return List.of();
         }

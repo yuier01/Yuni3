@@ -1,139 +1,66 @@
 <script setup>
-defineProps({
+import { computed, ref, watch } from 'vue'
+import {
+  faceImgUrl,
+  imageCandidates,
+  imageSubType,
+  isImageSegment,
+  isQqFace,
+  linkUrl,
+  mediaUrl,
+  normalizeMessageSegments,
+  parseJsonCard,
+  segmentData,
+  segmentText,
+  videoPoster,
+} from '../utils/messages'
+
+const props = defineProps({
   segments: { type: Array, default: () => [] },
   plainText: { type: Boolean, default: true },
   message: { type: String, default: '' },
 })
 
-defineEmits(['imgClick'])
+const emit = defineEmits(['imgClick', 'refresh'])
 
-/**
- * OneBot / Yuni 消息段 → 展示文本。
- * 字段选择参考 Stapxs-QQ-Lite-2.0 MsgBody.vue 的渲染逻辑。
- */
-function segText(seg) {
-  const d = seg.data || {}
-  switch (seg.type) {
-    // ---------- 文本 ----------
-    case 'text':
-      return d.text || ''
-    // ---------- 图片 ----------
-    case 'image':
-      // 闪照
-      if (d.type === 'flash') return '[闪照]'
-      // 商城表情（file == 'marketface'）→ 归为表情
-      if (d.file === 'marketface') return '[商城表情]'
-      // 普通图片 → 由模板 img 标签渲染
-      return ''
-    // ---------- QQ 表情 ----------
-    case 'face': {
-      const id = Number(d.id)
-      if (id >= 5000) {
-        try { return String.fromCodePoint(id) } catch { return '[表情#' + id + ']' }
-      }
-      // id < 5000 → APNG 图片由模板 img 渲染
-      return ''
-    }
-    // ---------- 商城表情 ----------
-    case 'mface':
-      return '[商城表情]'
-    // ---------- @ ----------
-    case 'at':
-      return d.qq === 'all' ? '@全体成员' : ('@' + (d.qq || '某人'))
-    // ---------- 回复 ----------
-    case 'reply':
-      return '[回复]'
-    // ---------- 合并转发 ----------
-    case 'forward':
-      return '[合并转发消息]'
-    // ---------- 文件 ----------
-    case 'file': {
-      const name = d.name || d.file_name || d.file || ''
-      const size = d.size || d.file_size
-      const sizeStr = size ? ' ' + formatFileSize(size) : ''
-      return '[文件: ' + name + sizeStr + ']'
-    }
-    // ---------- 视频 ----------
-    case 'video':
-      return '[视频]'
-    // ---------- 语音 ----------
-    case 'record':
-      return '[语音]'
-    // ---------- 戳一戳 ----------
-    case 'poke':
-      return '[戳了戳]'
-    // ---------- 骰子 / 猜拳 / 抖动 ----------
-    case 'dice':
-      return '[骰子]'
-    case 'rps':
-      return '[猜拳]'
-    case 'shake':
-      return '[窗口抖动]'
-    // ---------- 分享 ----------
-    case 'share':
-      return '[链接: ' + (d.title || d.url || '') + ']'
-    // ---------- 位置 ----------
-    case 'location':
-      return '[位置: ' + (d.title || d.address || '') + ']'
-    // ---------- 音乐 ----------
-    case 'music':
-      return '[音乐: ' + (d.title || '') + ']'
-    // ---------- 推荐联系人 ----------
-    case 'contact':
-      return '[推荐联系人]'
-    // ---------- JSON / XML 卡片 ----------
-    case 'json':
-      return '[卡片消息]'
-    case 'xml':
-      return '[XML 消息]'
-    // ---------- Markdown ----------
-    case 'markdown':
-      return '[Markdown]'
-    // ---------- 回退 ----------
-    default:
-      return '[' + (seg.type || '?') + ']'
+const displaySegments = computed(() => {
+  const normalized = normalizeMessageSegments({ segments: props.segments, message: props.message })
+  if (normalized.length) return normalized
+  if (!props.plainText && props.message) {
+    return [{ type: 'text', data: { text: props.message } }]
   }
+  return []
+})
+
+const failedImages = ref({})
+const failedFaces = ref({})
+
+watch(displaySegments, () => {
+  failedImages.value = {}
+  failedFaces.value = {}
+})
+
+function imageSrc(segment, index) {
+  const candidates = imageCandidates(segment)
+  return candidates[failedImages.value[index] || 0] || ''
 }
 
-/** 段是否可渲染为图片 */
-function isImageSeg(seg) {
-  if (seg.type !== 'image') return false
-  const d = seg.data || {}
-  if (d.type === 'flash') return false
-  if (d.file === 'marketface') return false
-  return !!d.url
+function onImageError(index) {
+  failedImages.value = { ...failedImages.value, [index]: (failedImages.value[index] || 0) + 1 }
 }
 
-/** QQ 表情 APNG URL（与 Stapxs 同源 CDN） */
-function faceImgUrl(id) {
-  return `https://lib.stapxs.cn/download/stapxs-qq-lite/qq_emoji/${id}/apng/${id}.png`
+function onFaceError(index) {
+  failedFaces.value = { ...failedFaces.value, [index]: true }
 }
 
-/** 获取图片 URL */
-function imgUrl(seg) {
-  return (seg.data || {}).url || ''
+function isFaceImage(segment) {
+  const data = segmentData(segment)
+  const subType = imageSubType(segment)
+  return subType === 1 || subType === 7 || data.asface === true
 }
 
-/** 图片是否为表情子类型（subType=1 热图, 7 表情） */
-/** QQ 表情是否可渲染为 APNG 图片（id < 5000） */
-function isQqFace(seg) {
-  if (seg.type !== 'face') return false
-  const id = Number((seg.data || {}).id)
-  return !isNaN(id) && id < 5000
-}
-
-function isFaceImage(seg) {
-  const d = seg.data || {}
-  const st = d.subType ?? d.sub_type
-  return st === 1 || st === 7 || d.asface === true
-}
-
-function formatFileSize(bytes) {
-  if (!bytes || bytes === 0) return '0B'
-  if (bytes < 1024) return bytes + 'B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + 'K'
-  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(0) + 'M'
-  return (bytes / (1024 * 1024 * 1024)).toFixed(1) + 'G'
+function card(segment) {
+  return parseJsonCard(segment)
 }
 </script>
 
@@ -143,30 +70,110 @@ function formatFileSize(bytes) {
 
   <!-- 混合消息：逐段渲染 -->
   <div v-else class="space-y-1">
-    <template v-for="(seg, i) in segments" :key="i">
-      <!-- 图片段 -->
-      <img
-        v-if="isImageSeg(seg)"
-        :src="imgUrl(seg)"
-        :class="[
-          'max-w-48 max-h-48 rounded-lg cursor-pointer hover:opacity-90 transition-opacity',
-          isFaceImage(seg) ? 'max-h-28' : ''
-        ]"
-        :alt="(seg.data || {}).summary || '图片'"
-        referrerpolicy="no-referrer"
-        loading="lazy"
-        @click="$emit('imgClick', imgUrl(seg))"
-      />
+    <template v-for="(seg, i) in displaySegments" :key="i">
+      <!-- 图片 / 商城表情图片 -->
+      <div v-if="isImageSegment(seg)" class="inline-block max-w-full">
+        <img
+          v-if="imageSrc(seg, i)"
+          :src="imageSrc(seg, i)"
+          :class="[
+            'block max-w-48 max-h-48 rounded-lg cursor-pointer hover:opacity-90 transition-opacity',
+            isFaceImage(seg) ? 'max-h-28' : ''
+          ]"
+          :alt="segmentData(seg).summary || '图片'"
+          referrerpolicy="no-referrer"
+          loading="lazy"
+          @click="emit('imgClick', imageSrc(seg, i))"
+          @error="onImageError(i)"
+        />
+        <span
+          v-else
+          class="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-black/5 px-2 py-1 text-xs opacity-80"
+        >
+          {{ segmentText(seg) }}
+          <button
+            type="button"
+            class="underline underline-offset-2 hover:opacity-70"
+            title="重新获取图片地址"
+            @click="emit('refresh')"
+          >重新加载</button>
+        </span>
+      </div>
+
       <!-- QQ 表情（小黄脸 APNG） -->
       <img
-        v-else-if="isQqFace(seg)"
-        :src="faceImgUrl((seg.data || {}).id)"
+        v-else-if="isQqFace(seg) && !failedFaces[i]"
+        :src="faceImgUrl(segmentData(seg).id)"
         class="w-6 h-6 inline-block align-middle"
-        :alt="'表情#' + (seg.data || {}).id"
+        :alt="`表情#${segmentData(seg).id}`"
+        referrerpolicy="no-referrer"
         loading="lazy"
+        @error="onFaceError(i)"
       />
-      <!-- 文本段 -->
-      <span v-else class="whitespace-pre-wrap break-words">{{ segText(seg) }}</span>
+
+      <!-- 视频 -->
+      <video
+        v-else-if="seg.type === 'video' && mediaUrl(seg, 'video')"
+        :src="mediaUrl(seg, 'video')"
+        :poster="videoPoster(seg) || undefined"
+        controls
+        preload="metadata"
+        class="block max-w-full max-h-64 rounded-lg"
+      >[视频]</video>
+
+      <!-- 语音 -->
+      <audio
+        v-else-if="seg.type === 'record' && mediaUrl(seg, 'record')"
+        :src="mediaUrl(seg, 'record')"
+        controls
+        preload="none"
+        class="block max-w-full"
+      >[语音]</audio>
+
+      <!-- 文件 -->
+      <a
+        v-else-if="seg.type === 'file' && linkUrl(seg)"
+        :href="linkUrl(seg)"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-block break-all underline underline-offset-2 hover:opacity-80"
+      >{{ segmentText(seg) }}</a>
+
+      <!-- 分享 / 音乐 -->
+      <a
+        v-else-if="(seg.type === 'share' || seg.type === 'music') && linkUrl(seg)"
+        :href="linkUrl(seg)"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-block break-all underline underline-offset-2 hover:opacity-80"
+      >{{ segmentText(seg) }}</a>
+
+      <!-- JSON 卡片：至少展示可读的标题与摘要，有链接时可直接打开 -->
+      <div
+        v-else-if="seg.type === 'json'"
+        class="max-w-sm rounded-xl border border-black/10 bg-white/95 px-3 py-2 text-left text-slate-800"
+      >
+        <template v-if="card(seg).title">
+          <a
+            v-if="card(seg).url"
+            :href="card(seg).url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="block hover:opacity-80"
+          >
+            <span class="block text-sm font-medium break-words">{{ card(seg).title }}</span>
+            <span v-if="card(seg).desc" class="mt-0.5 block text-xs text-slate-500 break-words">{{ card(seg).desc }}</span>
+          </a>
+          <template v-else>
+            <span class="block text-sm font-medium break-words">{{ card(seg).title }}</span>
+            <span v-if="card(seg).desc" class="mt-0.5 block text-xs text-slate-500 break-words">{{ card(seg).desc }}</span>
+          </template>
+        </template>
+        <span v-else>[卡片消息]</span>
+      </div>
+
+      <!-- 文本与其他类型 -->
+      <span v-else class="whitespace-pre-wrap break-words">{{ segmentText(seg) }}</span>
     </template>
   </div>
 </template>

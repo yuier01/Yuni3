@@ -12,6 +12,7 @@ import com.yuier.yuni.core.bot.MessageSendCapability;
 import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.bot.BotStatusCapability;
 import com.yuier.yuni.core.bot.GroupMemberQueryCapability;
+import com.yuier.yuni.core.bot.ImageUrlQueryCapability;
 import com.yuier.yuni.core.model.message.MessageChain;
 import com.yuier.yuni.runtime.module.WorkTracker;
 
@@ -28,7 +29,7 @@ import java.util.concurrent.CompletableFuture;
  * 操作不属于业务在途调用，不参与计数。</p>
  */
 public final class TrackedYuniBot implements YuniBot, MessageSendCapability, GroupQueryCapability,
-        BotStatusCapability, GroupMemberQueryCapability {
+        BotStatusCapability, GroupMemberQueryCapability, ImageUrlQueryCapability {
 
     private final YuniBot delegate;
     private final WorkTracker workTracker;
@@ -36,6 +37,17 @@ public final class TrackedYuniBot implements YuniBot, MessageSendCapability, Gro
     public TrackedYuniBot(YuniBot delegate, WorkTracker workTracker) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         this.workTracker = Objects.requireNonNull(workTracker, "workTracker");
+    }
+
+    /**
+     * 仅当被包装的适配器真正实现可选能力时才对外暴露，避免不支持图片查询的
+     * 适配器也出现在能力注册表里。
+     */
+    public boolean supports(Class<?> capabilityType) {
+        if (capabilityType == ImageUrlQueryCapability.class) {
+            return delegate instanceof ImageUrlQueryCapability;
+        }
+        return capabilityType.isInstance(this);
     }
 
     @Override
@@ -149,6 +161,16 @@ public final class TrackedYuniBot implements YuniBot, MessageSendCapability, Gro
     public Optional<BotMessageInfo> getMessage(String messageId) {
         try (WorkTracker.WorkRegistration ignored = workTracker.enter()) {
             return delegate.getMessage(messageId);
+        }
+    }
+
+    @Override
+    public Optional<String> getImageUrl(String file) {
+        try (WorkTracker.WorkRegistration ignored = workTracker.enter()) {
+            if (delegate instanceof ImageUrlQueryCapability capability) {
+                return capability.getImageUrl(file);
+            }
+            return Optional.empty();
         }
     }
 

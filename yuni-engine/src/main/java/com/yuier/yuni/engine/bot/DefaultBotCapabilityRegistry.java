@@ -9,6 +9,7 @@ import com.yuier.yuni.core.bot.MessageSendCapability;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.BotStatusCapability;
 import com.yuier.yuni.core.bot.GroupMemberQueryCapability;
+import com.yuier.yuni.core.bot.ImageUrlQueryCapability;
 
 import java.util.List;
 import java.util.Map;
@@ -24,7 +25,7 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
 
     private static final List<Class<?>> CAPABILITIES = List.of(
             MessageSendCapability.class, GroupQueryCapability.class, BotStatusCapability.class,
-            GroupMemberQueryCapability.class, YuniBot.class);
+            GroupMemberQueryCapability.class, ImageUrlQueryCapability.class, YuniBot.class);
 
     private final class Lease implements BotCapabilityLease<Object> {
         private final Key key;
@@ -77,6 +78,9 @@ public final class DefaultBotCapabilityRegistry implements BotCapabilityRegistry
     public void botAvailable(YuniBot bot) {
         BotKey key = BotKey.of(bot.getPlatform(), bot.getBotId());
         for (Class<?> type : CAPABILITIES) {
+            if (bot instanceof TrackedYuniBot tracked && !tracked.supports(type)) {
+                continue;
+            }
             if (type.isInstance(bot)) {
                 register(key, (Class) type, bot);
             }

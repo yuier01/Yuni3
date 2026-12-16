@@ -3,6 +3,7 @@ package com.yuier.yuni.engine.bot;
 import com.yuier.yuni.core.bot.BotKey;
 import com.yuier.yuni.core.bot.BotCapabilityLease;
 import com.yuier.yuni.core.bot.GroupQueryCapability;
+import com.yuier.yuni.core.bot.ImageUrlQueryCapability;
 import com.yuier.yuni.core.bot.MessageSendCapability;
 import com.yuier.yuni.core.bot.YuniBot;
 import org.junit.jupiter.api.Test;
@@ -72,5 +73,20 @@ class DefaultBotCapabilityRegistryTest {
                 registry.firstLease(GroupQueryCapability.class).orElseThrow();
         assertTrue(another.isValid());
         another.close();
+    }
+
+    @Test
+    void publishesImageUrlQueryCapabilityForSupportingBots() {
+        DefaultBotCapabilityRegistry registry = new DefaultBotCapabilityRegistry();
+        BotKey key = BotKey.of("onebot", "10003");
+        YuniBot bot = mock(YuniBot.class, withSettings().extraInterfaces(ImageUrlQueryCapability.class));
+        when(bot.getPlatform()).thenReturn("onebot");
+        when(bot.getBotId()).thenReturn("10003");
+
+        registry.botAvailable(bot);
+
+        assertTrue(registry.find(key, ImageUrlQueryCapability.class).orElseThrow() == bot);
+        registry.botUnavailable(bot);
+        assertTrue(registry.find(key, ImageUrlQueryCapability.class).isEmpty());
     }
 }

@@ -442,7 +442,7 @@ onUnmounted(() => {
                   <time class="text-pink-600">{{ formatMessageTime(msg.time) }}</time>
                 </div>
                 <div class="rounded-2xl rounded-tl-sm bg-white/90 px-3.5 py-2.5 text-sm text-slate-800 lg:text-base">
-                  <MessageBubble :segments="msg.segments" :plain-text="msg.plain_text" :message="msg.message" @img-click="openViewer" />
+                  <MessageBubble :segments="msg.segments" :plain-text="msg.plain_text" :message="msg.message" @img-click="openViewer" @refresh="selectGroup(activeGroup)" />
                 </div>
               </div>
             </div>
@@ -455,7 +455,7 @@ onUnmounted(() => {
                   <span class="font-medium">{{ msg.sender_name }}</span>
                 </div>
                 <div class="rounded-2xl rounded-tr-sm bg-gradient-to-br from-pink-400 to-pink-500 px-3.5 py-2.5 text-sm text-white lg:text-base">
-                  <MessageBubble :segments="msg.segments" :plain-text="msg.plain_text" :message="msg.message" @img-click="openViewer" />
+                  <MessageBubble :segments="msg.segments" :plain-text="msg.plain_text" :message="msg.message" @img-click="openViewer" @refresh="selectGroup(activeGroup)" />
                 </div>
               </div>
             </div>
