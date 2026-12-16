@@ -20,8 +20,6 @@ COPY yuni-webapi/pom.xml yuni-webapi/
 COPY yuni-application/pom.xml yuni-application/
 COPY yuni-contact/pom.xml yuni-contact/
 
-RUN mvn dependency:go-offline -pl yuni-application,yuni-adapter -am -q
-
 COPY . .
 RUN mvn clean package -pl yuni-application,yuni-adapter -am -DskipTests -q
 
