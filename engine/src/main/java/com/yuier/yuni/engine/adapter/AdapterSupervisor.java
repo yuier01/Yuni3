@@ -134,7 +134,7 @@ public final class AdapterSupervisor {
         if (instances.containsKey(spec.instanceId())) {
             throw new AdapterOperationException("适配器实例已存在: " + spec.instanceId());
         }
-        AdapterProvider provider = providerFor(spec.protocolType());
+        ProviderSelection provider = providerFor(spec.protocolType());
         if (botRegistry.find(spec.botKey()).isPresent()) {
             throw new AdapterOperationException("机器人标识已经被其他实例占用: " + spec.botKey());
         }
@@ -149,7 +149,7 @@ public final class AdapterSupervisor {
             throw wrap("创建适配器实例失败: " + spec.instanceId(), error);
         }
         ManagedInstance managed = new ManagedInstance(spec, registration, candidate.generation,
-                candidate.eventRoute, target.gate(), target.channel());
+                candidate.eventRoute, target.gate(), target.channel(), candidate.artifactDigest);
         managed.enabled = true;
         instances.put(spec.instanceId(), managed);
         try {
@@ -200,9 +200,10 @@ public final class AdapterSupervisor {
             managed.enabled = true;
             persistOrRollback(managed, false);
         }
-        AdapterProvider provider = providerFor(managed.spec.protocolType());
+        ProviderSelection provider = providerFor(managed.spec.protocolType());
         Candidate candidate = prepare(provider, managed.spec, managed.gate);
         managed.generation = candidate.generation;
+        managed.artifactDigest = candidate.artifactDigest;
         managed.bot = null;
         try {
             YuniBot bot = activate(candidate);
@@ -268,7 +269,7 @@ public final class AdapterSupervisor {
             throw new AdapterOperationException("只有 ACTIVE、STOPPED 或 FAILED 实例可以修改配置，当前: " + currentState);
         }
 
-        AdapterProvider provider = providerFor(managed.spec.protocolType());
+        ProviderSelection provider = providerFor(managed.spec.protocolType());
         Candidate candidate = prepare(provider, newSpec, managed.gate);
         YuniBot candidateBot;
         try {
@@ -294,6 +295,7 @@ public final class AdapterSupervisor {
         managed.bot = candidateBot;
         notifyAvailable(candidateBot);
         managed.generation = candidate.generation;
+        managed.artifactDigest = candidate.artifactDigest;
         managed.eventRoute = candidate.eventRoute;
         managed.spec = newSpec;
         managed.revision = newRevision;
@@ -432,7 +434,7 @@ public final class AdapterSupervisor {
         List<String> restoredIds = new ArrayList<>();
         for (AdapterDesiredState desired : desiredStates) {
             AdapterInstanceSpec spec = desired.spec();
-            AdapterProvider provider = providerFor(spec.protocolType());
+            ProviderSelection provider = providerFor(spec.protocolType());
             BotRegistry.Registration registration = botRegistry.register(spec.botKey());
             GateTarget target = openGateTarget(spec.instanceId());
             Candidate candidate;
@@ -445,7 +447,7 @@ public final class AdapterSupervisor {
                 continue;
             }
             ManagedInstance managed = new ManagedInstance(spec, registration, candidate.generation,
-                    candidate.eventRoute, target.gate(), target.channel());
+                    candidate.eventRoute, target.gate(), target.channel(), candidate.artifactDigest);
             managed.enabled = desired.enabled();
             managed.revision = desired.revision();
             instances.put(spec.instanceId(), managed);
@@ -492,8 +494,24 @@ public final class AdapterSupervisor {
     public synchronized boolean hasLiveInstances(String protocolType) {
         return instances.values().stream().anyMatch(managed ->
                 managed.spec.protocolType().equalsIgnoreCase(protocolType)
-                        && managed.generation.state() != ModuleState.STOPPED
-                        && managed.generation.state() != ModuleState.FAILED);
+                        && isLive(managed));
+    }
+
+    /**
+     * 指定外部制品是否仍被某个运行中的实例使用。激活指针可以切换，但旧代际在
+     * 更新或重启前仍使用创建它时的制品，因此卸载必须按 digest 而不是按协议判断。
+     */
+    public synchronized boolean isArtifactInUse(String digest) {
+        if (digest == null || digest.isBlank()) {
+            return false;
+        }
+        return instances.values().stream().anyMatch(managed ->
+                digest.equals(managed.artifactDigest) && isLive(managed));
+    }
+
+    private static boolean isLive(ManagedInstance managed) {
+        ModuleState state = managed.generation.state();
+        return state != ModuleState.STOPPED && state != ModuleState.FAILED;
     }
 
     private void persistOrRollback(ManagedInstance managed, boolean previousEnabled) {
@@ -570,13 +588,13 @@ public final class AdapterSupervisor {
         }
     }
 
-    private Candidate prepare(AdapterProvider provider, AdapterInstanceSpec spec, AdapterEventGate gate) {
+    private Candidate prepare(ProviderSelection provider, AdapterInstanceSpec spec, AdapterEventGate gate) {
         YuniBot bot;
         DefaultAdapterInstanceContext instanceContext =
                 new DefaultAdapterInstanceContext(spec.botKey(), capabilityRegistry(),
                         artifactRegistry == null ? null : artifactRegistry.hostServices());
         try {
-            bot = provider.createBot(spec.botKey(), spec.configuration(), instanceContext);
+            bot = provider.provider().createBot(spec.botKey(), spec.configuration(), instanceContext);
         } catch (RuntimeException error) {
             instanceContext.close();
             throw wrap("创建适配器 Bot 失败: " + spec.instanceId(), error);
@@ -596,7 +614,7 @@ public final class AdapterSupervisor {
             throw wrap("创建适配器代际失败: " + spec.instanceId(), error);
         }
         return new Candidate(new TrackedYuniBot(bot, generation.context().work()), generation, eventRoute,
-                instanceContext);
+                instanceContext, provider.artifactDigest());
     }
 
     private GateTarget openGateTarget(String instanceId) {
@@ -627,14 +645,19 @@ public final class AdapterSupervisor {
         return null;
     }
 
-    private AdapterProvider providerFor(String protocolType) {
-        AdapterProvider provider = artifactRegistry != null
-                ? (artifactRegistry.supports(protocolType) ? artifactRegistry.resolve(protocolType) : null)
-                : providers.get(protocolType);
+    private ProviderSelection providerFor(String protocolType) {
+        if (artifactRegistry != null) {
+            if (!artifactRegistry.supports(protocolType)) {
+                throw new AdapterOperationException("不支持的适配器协议: " + protocolType);
+            }
+            AdapterArtifactRegistry.ResolvedProvider resolved = artifactRegistry.resolveActive(protocolType);
+            return new ProviderSelection(resolved.provider(), resolved.digest());
+        }
+        AdapterProvider provider = providers.get(protocolType);
         if (provider == null) {
             throw new AdapterOperationException("不支持的适配器协议: " + protocolType);
         }
-        return provider;
+        return new ProviderSelection(provider, null);
     }
 
     private ManagedInstance require(String instanceId) {
@@ -714,19 +737,22 @@ public final class AdapterSupervisor {
         private boolean enabled;
         private long revision = 1;
         private String lastError;
+        private String artifactDigest;
 
         private ManagedInstance(AdapterInstanceSpec spec,
                                 BotRegistry.Registration registration,
                                 ModuleGeneration generation,
                                 AdapterEventGate.Route eventRoute,
                                 AdapterEventGate gate,
-                                BotEventIngress.Channel channel) {
+                                BotEventIngress.Channel channel,
+                                String artifactDigest) {
             this.spec = spec;
             this.registration = registration;
             this.generation = generation;
             this.eventRoute = eventRoute;
             this.gate = gate;
             this.channel = channel;
+            this.artifactDigest = artifactDigest;
         }
 
         private void retireChannel() {
@@ -751,13 +777,18 @@ public final class AdapterSupervisor {
         private final ModuleGeneration generation;
         private final AdapterEventGate.Route eventRoute;
         private final DefaultAdapterInstanceContext instanceContext;
+        private final String artifactDigest;
 
         private Candidate(YuniBot trackedBot, ModuleGeneration generation, AdapterEventGate.Route eventRoute,
-                          DefaultAdapterInstanceContext instanceContext) {
+                          DefaultAdapterInstanceContext instanceContext, String artifactDigest) {
             this.trackedBot = trackedBot;
             this.generation = generation;
             this.eventRoute = eventRoute;
             this.instanceContext = instanceContext;
+            this.artifactDigest = artifactDigest;
         }
+    }
+
+    private record ProviderSelection(AdapterProvider provider, String artifactDigest) {
     }
 }

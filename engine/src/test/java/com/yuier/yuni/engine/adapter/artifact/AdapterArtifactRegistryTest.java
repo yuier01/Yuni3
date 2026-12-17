@@ -112,16 +112,25 @@ class AdapterArtifactRegistryTest {
             assertTrue(supervisor.hasLiveInstances("echo"));
 
             registry.activate(first.digest());
-            supervisor.updateConfiguration("echo-main", newSpec.configuration(), 2);
-            assertEquals("v1", handle.sendMessage(mock(MessageTarget.class), mock(MessageChain.class)).getMessageId());
             AdapterArtifactInfo inactiveV2 = registry.list().stream()
                     .filter(info -> info.version().equals("2.0.0")).findFirst().orElseThrow();
+            // 激活指针已切回 v1，但 echo-main 仍是 v2 代际，因此 v2 仍被占用。
+            assertTrue(supervisor.isArtifactInUse(inactiveV2.digest()));
             assertThrows(AdapterOperationException.class,
-                    () -> currentRegistry.uninstall(inactiveV2.digest(), activeSupervisor::hasLiveInstances));
+                    () -> currentRegistry.uninstall(inactiveV2.digest(), activeSupervisor::isArtifactInUse));
+            supervisor.updateConfiguration("echo-main", newSpec.configuration(), 2);
+            assertEquals("v1", handle.sendMessage(mock(MessageTarget.class), mock(MessageChain.class)).getMessageId());
+            assertFalse(supervisor.isArtifactInUse(inactiveV2.digest()));
+            assertTrue(supervisor.hasLiveInstances("echo"));
+            // 同协议的实例仍在使用 v1，也不再阻止卸载未被使用的旧版本 v2。
+            registry.uninstall(inactiveV2.digest(), activeSupervisor::isArtifactInUse);
+            assertFalse(registry.list().stream().anyMatch(info -> info.version().equals("2.0.0")));
+            assertTrue(registry.list().stream().anyMatch(info -> info.version().equals("1.0.0") && info.active()));
+            assertThrows(AdapterOperationException.class,
+                    () -> currentRegistry.uninstall(first.digest(), activeSupervisor::isArtifactInUse),
+                    "当前激活版本仍不能卸载");
             supervisor.delete("echo-main");
             assertFalse(supervisor.hasLiveInstances("echo"));
-            registry.uninstall(inactiveV2.digest(), activeSupervisor::hasLiveInstances);
-            assertFalse(registry.list().stream().anyMatch(info -> info.version().equals("2.0.0")));
 
             registry.close();
             AdapterArtifactRegistry restored = new AdapterArtifactRegistry(artifactDir, mapper, List.of());

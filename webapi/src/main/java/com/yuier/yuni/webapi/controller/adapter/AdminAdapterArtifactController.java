@@ -101,7 +101,7 @@ public class AdminAdapterArtifactController {
             return Result.fail(400, "digest 不能为空");
         }
         try {
-            registry.uninstall(request.digest(), supervisor::hasLiveInstances);
+            registry.uninstall(request.digest(), supervisor::isArtifactInUse);
             return Result.ok(null, "适配器制品已卸载");
         } catch (AdapterOperationException e) {
             return Result.fail(400, e.getMessage());

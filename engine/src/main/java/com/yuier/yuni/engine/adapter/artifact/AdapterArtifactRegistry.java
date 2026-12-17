@@ -36,8 +36,9 @@ import java.util.stream.Stream;
  * 适配器实现制品仓库与当前协议的提供者选择。
  *
  * <p>制品是不可变 jar，每个版本拥有独立模块类加载器。安装不会修改已有实例；
- * 激活某个版本只影响之后创建的新代际，回滚同样通过激活旧版本完成。正在使用的
- * 版本或协议下仍有活动实例时不能卸载。</p>
+ * 激活某个版本只影响之后创建的新代际，回滚同样通过激活旧版本完成。当前激活的
+ * 版本，以及仍被某个运行中实例使用的版本不能卸载；仅保留在仓库中的旧版本可以
+ * 直接卸载，不需要停止同协议下正在使用另一个版本的实例。</p>
  */
 public final class AdapterArtifactRegistry implements AutoCloseable {
 
@@ -201,17 +202,17 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
     /**
      * 卸载必须先处于非激活状态，且协议下没有活动实例（由调用方判断）。
      */
-    public synchronized void uninstall(String digest, Predicate<String> protocolHasLiveInstances) {
+    public synchronized void uninstall(String digest, Predicate<String> digestHasLiveInstances) {
         Installed installed = byDigest.get(digest);
         if (installed == null) {
             throw new AdapterOperationException("适配器制品不存在: " + digest);
         }
         String protocol = installed.manifest.protocolType();
         if (digest.equals(activeDigests.get(protocol))) {
-            throw new AdapterOperationException("激活中的适配器版本不能卸载，请先激活其他版本或内置实现");
+            throw new AdapterOperationException("当前激活版本不能卸载，请先激活其他版本后再卸载");
         }
-        if (protocolHasLiveInstances.test(protocol)) {
-            throw new AdapterOperationException("协议 " + protocol + " 仍有活动实例，不能卸载适配器实现");
+        if (digestHasLiveInstances.test(digest)) {
+            throw new AdapterOperationException("该适配器制品仍被运行中的实例使用，请先停止或更新相关实例");
         }
         byDigest.remove(digest);
         closeProviders(installed);
@@ -229,19 +230,29 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
      * 返回协议当前应使用的提供者：激活的外部版本优先，否则使用内置实现。
      */
     public synchronized AdapterProvider resolve(String protocolType) {
+        return resolveActive(protocolType).provider();
+    }
+
+    /**
+     * 一次性返回协议当前使用的提供者及其外部制品 digest。内置提供者的 digest 为 null。
+     */
+    public synchronized ResolvedProvider resolveActive(String protocolType) {
         String protocol = normalize(protocolType);
         String digest = activeDigests.get(protocol);
         if (digest != null) {
             Installed installed = byDigest.get(digest);
             if (installed != null) {
-                return installed.providers().get(protocol);
+                AdapterProvider provider = installed.providers().get(protocol);
+                if (provider != null) {
+                    return new ResolvedProvider(provider, digest);
+                }
             }
         }
         AdapterProvider builtin = builtins.get(protocol);
         if (builtin == null) {
             throw new AdapterOperationException("没有可用的适配器提供者: " + protocol);
         }
-        return builtin;
+        return new ResolvedProvider(builtin, null);
     }
 
     public synchronized boolean supports(String protocolType) {
@@ -427,5 +438,8 @@ public final class AdapterArtifactRegistry implements AutoCloseable {
                              ModuleClassLoader loader,
                              Map<String, AdapterProvider> providers,
                              DefaultAdapterContext context) {
+    }
+
+    public record ResolvedProvider(AdapterProvider provider, String digest) {
     }
 }

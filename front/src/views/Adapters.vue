@@ -75,7 +75,8 @@ function formatSize(bytes) {
 function showNotice(text, ok = true) {
   notice.value = { text, ok }
   clearTimeout(noticeTimer)
-  noticeTimer = setTimeout(() => { notice.value = null }, 3500)
+  // 成功提示快速消失；失败提示保留更久，避免用户滚到页面下方时错过。
+  noticeTimer = setTimeout(() => { notice.value = null }, ok ? 3500 : 10000)
 }
 
 async function refresh(manual = false) {
@@ -285,7 +286,7 @@ function activate(artifact) {
 }
 
 function uninstall(artifact) {
-  if (!window.confirm(`确认卸载 ${artifact.id}@${artifact.version}？\n该协议仍有活动实例时后端会拒绝。`)) return
+  if (!window.confirm(`确认卸载 ${artifact.id}@${artifact.version}？\n仅未激活且未被运行实例使用的制品可以卸载。`)) return
   perform(`uninstall:${artifact.digest}`, () => uninstallAdapterArtifact(artifact.digest), '适配器制品已卸载')
 }
 
@@ -315,9 +316,6 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="notice" class="mb-4 shrink-0 rounded-xl px-4 py-2 text-sm" :class="notice.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'">
-      {{ notice.text }}
-    </div>
     <div v-if="error" class="mb-4 flex shrink-0 items-center justify-between gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
       <span role="alert">⚠ {{ error }}</span>
       <button class="shrink-0 rounded-lg bg-white px-3 py-1 hover:bg-red-100" @click="refresh(true)">重试</button>
@@ -392,14 +390,40 @@ onUnmounted(() => {
               </div>
               <div class="flex gap-1.5">
                 <button v-if="!artifact.active" class="rounded-lg bg-green-50 px-2.5 py-1.5 text-xs text-green-700 hover:bg-green-100 disabled:opacity-50" :disabled="!!busyKey" @click="activate(artifact)">激活 / 回滚到此版本</button>
-                <button class="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-100 disabled:opacity-50" :disabled="!!busyKey" @click="uninstall(artifact)">卸载</button>
+                <button
+                  class="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!!busyKey || artifact.active"
+                  :title="artifact.active ? '当前激活版本不能卸载，请先激活其他版本' : '卸载这个未激活的制品'"
+                  @click="uninstall(artifact)"
+                >卸载</button>
               </div>
             </div>
           </article>
         </div>
-        <p class="mt-2 text-xs text-pink-700">激活或回滚只影响之后创建的新代际；已有实例需“启动/更新配置”后才会使用新版本。</p>
+        <p class="mt-2 text-xs leading-relaxed text-pink-700">激活或回滚只影响之后创建的新代际；已有实例需“启动/更新配置”后才会使用新版本。当前激活版本不能卸载；非激活且未被运行实例使用的旧版本可直接卸载。</p>
       </section>
     </div>
+
+    <Transition name="adapter-notice">
+      <div
+        v-if="notice"
+        role="alert"
+        aria-live="assertive"
+        class="fixed bottom-5 left-1/2 z-[80] flex w-[min(92vw,44rem)] -translate-x-1/2 items-start gap-3 rounded-2xl border-2 px-4 py-3 text-sm shadow-2xl"
+        :class="notice.ok
+          ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+          : 'border-rose-400 bg-rose-50 text-rose-900'"
+      >
+        <span class="mt-0.5 shrink-0 text-base" aria-hidden="true">{{ notice.ok ? '✓' : '⚠' }}</span>
+        <p class="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium">{{ notice.text }}</p>
+        <button
+          type="button"
+          class="shrink-0 rounded-lg px-2 py-1 text-xs font-semibold underline underline-offset-2 hover:bg-black/5"
+          aria-label="关闭提示"
+          @click="notice = null"
+        >关闭</button>
+      </div>
+    </Transition>
 
     <div v-if="editor.open" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 sm:p-4" @click.self="requestCloseEditor">
       <form
@@ -539,3 +563,10 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.adapter-notice-enter-active,
+.adapter-notice-leave-active { transition: opacity 0.2s ease, transform 0.2s ease; }
+.adapter-notice-enter-from,
+.adapter-notice-leave-to { opacity: 0; transform: translate(-50%, 10px); }
+</style>
