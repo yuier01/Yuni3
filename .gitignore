@@ -28,6 +28,7 @@ application*.yml
 # IDEA
 .idea
 /.idea/
+/.openidea/
 **/mvnw
 **/mvnw.cmd
 **/.mvn

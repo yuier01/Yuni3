@@ -7,7 +7,6 @@ import com.yuier.yuni.adapter.onebot.managed.OneBotWsAdapterProvider;
 import com.yuier.yuni.adapter.onebot.managed.OneBotHttpAdapterProvider;
 import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpEndpointRegistry;
 import com.yuier.yuni.adapter.onebot.transport.OneBotTransport;
-import com.yuier.yuni.adapter.onebot.transport.http.OneBotHttpTransport;
 import com.yuier.yuni.adapter.onebot.transport.ws.OneBotWsTransport;
 import com.yuier.yuni.core.bot.JsonCodec;
 import com.yuier.yuni.core.bot.AdapterProvider;
