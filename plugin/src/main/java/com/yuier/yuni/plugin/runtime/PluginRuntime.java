@@ -627,8 +627,10 @@ public final class PluginRuntime {
     /**
      * 重载一个插件所属的加载单元（jar）。
      *
-     * <p>重载是<b>同步</b>的：调用返回时新插件已经装好。调用方因此能立即判断
-     * 「重载成功了吗」，而不是把结果交给一次无法观测的异步任务。</p>
+     * <p>重载其他加载单元时是<b>同步</b>的：调用返回时新插件已经装好。若插件在
+     * 自己的处理器（或其他插件执行入口）中重载自己所在的 jar，则改为在当前调用
+     * 返回、在途工作计数释放后自动执行，此时本方法立即返回空列表。否则卸载流程
+     * 会等待当前处理器退出，而当前处理器又在等待卸载完成，直到排空超时。</p>
      *
      * <h2>粒度是 jar，不是插件</h2>
      * <p>Java 的 ClassLoader 以 jar 为单位，无法只重载其中一个类。因此本方法会
@@ -637,12 +639,14 @@ public final class PluginRuntime {
      * <h2>作用域配置</h2>
      * <p>卸载前先快照用户配置，重新加载后按插件标识回填——保证「换实现不换配置」。</p>
      *
-     * <h2>调用时机约束</h2>
-     * <p>不要从目标 jar 自己的处理器里调用本方法：那会在一次命令处理尚未返回时
-     * 卸载掉正在执行的类。正确做法是由另一个插件的处理器或 webapi 请求线程触发。</p>
+     * <h2>自重载的延迟执行</h2>
+     * <p>从目标 jar 自己的处理器里调用本方法是允许的：运行时会识别当前执行上下文，
+     * 等处理器返回并在途工作归零后再卸载旧代际、关闭类加载器并重新加载。这样既不
+     * 会在旧代码仍在栈上时卸载它，也不会出现「处理器等待卸载、卸载等待处理器退出」
+     * 的 5 秒排空超时。webapi 等其他入口的同步语义不变。</p>
      *
      * @param pluginId 插件标识
-     * @return 重载后的插件 Fiber 列表
+     * @return 重载后的插件 Fiber 列表；自重载被延迟执行时为空列表
      * @throws IllegalStateException 插件不存在、不属于任何 jar、jar 缺失，或未装配加载器
      */
     public List<PluginFiber> reload(String pluginId) {
@@ -664,6 +668,21 @@ public final class PluginRuntime {
             throw new IllegalStateException(
                     "找不到加载单元 " + artifactId + " 的 jar 文件: "
                             + jarFile.getAbsolutePath());
+        }
+
+        if (PluginExecutionContext.isExecutingArtifact(artifactId)) {
+            boolean deferred = PluginExecutionContext.deferAfterExecution(() -> {
+                try {
+                    reload(pluginId);
+                } catch (Throwable error) {
+                    log.error("插件 {} 的延迟自重载失败", pluginId, error);
+                }
+            });
+            if (deferred) {
+                log.info("插件 {} 在执行中请求重载自身所在加载单元 {}，将在当前调用返回并释放工作登记后执行",
+                        pluginId, artifactId);
+                return List.of();
+            }
         }
 
         // 快照作用域例外：重新加载后按插件标识回填，保证「换实现不换配置」
