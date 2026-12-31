@@ -5,17 +5,23 @@ spring:
   application:
     name: application
   datasource:  # 数据库配置
-    url: jdbc:sqlite:${bot.app.sqlite-db-file}  # 数据库使用 sqlite, 数据库文件默认在跟目录下。文件名由下方的 sqlite-db-file 属性指定
-    driver-class-name: org.sqlite.JDBC  # 数据库驱动
-    username:
-    password:
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:yuni3}?useUnicode=true&characterEncoding=utf8&connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true&useSSL=false&allowPublicKeyRetrieval=true
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${MYSQL_USERNAME:yuni3_app}
+    password: ${MYSQL_PASSWORD:}
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: classpath:db/migration
+    user: ${MYSQL_MIGRATOR_USERNAME:yuni3_migrator}
+    password: ${MYSQL_MIGRATOR_PASSWORD:}
     # Redis配置
   data:
     redis:
       # 服务器地址
-      host: localhost
+      host: ${REDIS_HOST:127.0.0.1}
       # 端口号
-      port: 6379
+      port: ${REDIS_PORT:6379}
+      username: ${REDIS_USERNAME:yuni3_app}
       # 密码（无密码则注释或留空）
       password:
       # 数据库索引（默认0，Redis支持16个数据库）
@@ -52,7 +58,6 @@ bot:
     command-flag: /  # 定义命令时的全局前缀
     plugin:
       directory: plugins  # 插件 jar 包的位置，默认位于 application 模块的 plugins 目录下
-    sqlite-db-file: data/yuni3.db  # 应用使用的 sqlite 数据库文件名
 
 yuni:  # 用于 banner.txt
   name: Yuni
@@ -73,3 +78,5 @@ yuni:  # 用于 banner.txt
       retry:
         max-retries: 2                # 业务层最大重试次数（不含首次调用，0=不重试）
         backoff-base-ms: 500          # 重试退避基数（毫秒），第 n 次重试等待 backoff-base-ms * n
+  plugin-db:
+    auto-create: false  # 正式环境由 Flyway 管理插件表；仅开发临时建实验表时开启

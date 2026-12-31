@@ -42,6 +42,13 @@ application*.yml
 # 忽略数据库文件
 *.db
 
+# 凭据与本地迁移工作区
+*.env
+*.pass
+/tmp/
+__pycache__/
+*.pyc
+
 # 运行产物（仅锚定仓库根目录，避免误伤任意层级的同名子目录，如 front/src/views/plugins/）
 /logs/
 /tmp/

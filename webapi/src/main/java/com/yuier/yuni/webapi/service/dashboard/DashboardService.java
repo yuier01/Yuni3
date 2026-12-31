@@ -106,7 +106,7 @@ public class DashboardService {
                 formatBytes(diskUsed),
                 formatBytes(diskTotal),
                 cpuStr,
-                "SQLite"
+                "MySQL"
         );
     }
 

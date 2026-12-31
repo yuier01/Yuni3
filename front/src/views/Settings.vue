@@ -82,8 +82,10 @@ const sections = computed(() => [
   {
     icon: '🗄', title: '数据库',
     rows: [
-      ['类型', 'SQLite'],
-      ['文件路径', str('bot.app.sqlite-db-file')],
+      ['类型', 'MySQL'],
+      ['JDBC URL', str('spring.datasource.url')],
+      ['用户名', str('spring.datasource.username')],
+      ['Schema 版本管理', 'Flyway'],
       ['ID 生成策略', str('mybatis-plus.global-config.db-config.id-type')],
     ]
   },
@@ -92,7 +94,8 @@ const sections = computed(() => [
     rows: [
       ['主机', str('spring.data.redis.host')],
       ['端口', str('spring.data.redis.port')],
-      ['密码', str('spring.data.redis.password')],
+      ['用户名', str('spring.data.redis.username')],
+      ['密码', '已配置（不展示）'],
       ['数据库索引', str('spring.data.redis.database')],
       ['连接超时', str('spring.data.redis.timeout')],
       ['最大活跃连接', str('spring.data.redis.lettuce.pool.max-active')],
@@ -114,7 +117,6 @@ const sections = computed(() => [
       ['主人 QQ', str('bot.master-qq')],
       ['命令前缀', str('bot.app.command-flag')],
       ['插件目录', str('bot.app.plugin.directory')],
-      ['SQLite 数据库文件', str('bot.app.sqlite-db-file')],
     ]
   },
   {

@@ -73,6 +73,8 @@
 
 ### 应用本体
 
+应用使用独立的 MySQL 8.4 LTS（版本化 Schema + Flyway）与 Redis 8.8.0（ACL、AOF/RDB）。两者的启动、端口、备份和开发机直连配置见 [deploy/services/README.md](deploy/services/README.md)；SQLite 快照导入及全字段校验见 [deploy/migration/README.md](deploy/migration/README.md)。
+
 见 [Docker 部署](https://yuni.yuier.com/guide/quickstart/deploy-by-docker.html)、[源码部署](https://yuni.yuier.com/guide/quickstart/deploy-by-sourcecode.html)
 
 ### 麦麦
@@ -81,7 +83,7 @@
 
 ### 管理控制台
 
-`front/` 是 Yuni3 的 Vue 3 管理控制台，覆盖运行概览、群聊与群插件管理、适配器实例/制品、已安装插件、SQLite/Redis 只读浏览和系统配置查看。启动、测试、接口约定与已知边界见 [front/README.md](front/README.md)，迭代优先级见 [front/docs/ROADMAP.md](front/docs/ROADMAP.md)。
+`front/` 是 Yuni3 的 Vue 3 管理控制台，覆盖运行概览、群聊与群插件管理、适配器实例/制品、已安装插件、MySQL/Redis 只读浏览和系统配置查看。启动、测试、接口约定与已知边界见 [front/README.md](front/README.md)，迭代优先级见 [front/docs/ROADMAP.md](front/docs/ROADMAP.md)。
 
 ## TODO
 

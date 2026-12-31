@@ -114,7 +114,7 @@ public class MybatisUserScopeStore implements UserScopeStore {
         int saved = 0;
         if (record.getGlobalEnabled() != null) {
             // 全局开关用 groupId=0 的行表达。线上旧表 group_id 为 NOT NULL，
-            // SQLite 无法直接放宽约束；QQ 群号不会为 0，用 0 作保留哨兵可兼容旧表。
+            // QQ 群号不会为 0，用 0 作保留哨兵可兼容旧数据与 MySQL 唯一约束。
             GroupPluginAbilityEntity globalRow = new GroupPluginAbilityEntity();
             globalRow.setGroupId(0L);
             globalRow.setPluginId(pluginId);

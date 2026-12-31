@@ -23,9 +23,9 @@ const routes = [
       {
         path: 'database',
         component: () => import('../views/Database.vue'),
-        redirect: '/database/sqlite',
+        redirect: '/database/mysql',
         children: [
-          { path: 'sqlite', name: 'database-sqlite', component: () => import('../views/database/DatabaseView.vue'), meta: { title: 'SQLite' } },
+          { path: 'mysql', name: 'database-mysql', component: () => import('../views/database/DatabaseView.vue'), meta: { title: 'MySQL' } },
           { path: 'redis', name: 'database-redis', component: () => import('../views/database/RedisView.vue'), meta: { title: 'Redis' } },
         ],
       },

@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router'
 
 const route = useRoute()
 const tabs = [
-  { key: 'sqlite', label: 'SQLite', to: '/database/sqlite' },
+  { key: 'mysql', label: 'MySQL', to: '/database/mysql' },
   { key: 'redis', label: 'Redis', to: '/database/redis' },
 ]
 function isActive(tab) { return route.path.startsWith(tab.to) }

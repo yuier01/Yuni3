@@ -553,7 +553,7 @@ public interface YuniContext {
     MessageSender getSender();
 
     /**
-     * 插件数据访问入口（JDBI + SQLite）。
+     * 插件数据访问入口（JDBI + MySQL）。
      *
      * <p>取代现行 {@code PluginUtils.registerEntity/repo/query/delete/update/db}。
      * 底层沿用现有的自研 ORM（{@code TableSchema} / {@code CrudRepository} 等），

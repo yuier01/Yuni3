@@ -57,7 +57,7 @@ abstract class AbstractQueryBuilder<T> {
     }
 
     static String quote(String id) {
-        return "\"" + id + "\"";
+        return "`" + id.replace("`", "``") + "`";
     }
 
     /** 单个等值条件 */

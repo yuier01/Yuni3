@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
  * <p>它按顺序调用各子系统的初始化入口，<b>不关心任何一个子系统内部的
  * 装配与加载细节</b>。每个子系统对外只暴露一个简洁方法：</p>
  * <ul>
- *   <li>{@code systemInitializeProcessor.checkDatabaseFile()}</li>
+ *   <li>{@code systemInitializeProcessor.verifyDatabase()}</li>
  *   <li>{@code userPermissionManager.initUserPermission()}</li>
  *   <li>{@code eventManager.init()}</li>
  *   <li>{@code botManager.startBot()}</li>
@@ -61,8 +61,8 @@ public class SystemInitializeRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
-        log.info("检查数据库文件...");
-        systemInitializeProcessor.checkDatabaseFile();
+        log.info("检查 MySQL 连接...");
+        systemInitializeProcessor.verifyDatabase();
         log.info("初始化权限系统...");
         userPermissionManager.initUserPermission();
         log.info("初始化事件系统...");

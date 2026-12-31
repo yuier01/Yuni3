@@ -58,7 +58,7 @@ public class TableSchema {
 
     // ---- DDL / DML 生成 ----
 
-    /** CREATE TABLE IF NOT EXISTS ... */
+    /** MySQL: CREATE TABLE IF NOT EXISTS ... BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY */
     public String buildCreateTableSql() {
         StringBuilder sb = new StringBuilder("CREATE TABLE IF NOT EXISTS ");
         sb.append(quote(tableName)).append(" (");
@@ -72,7 +72,11 @@ public class TableSchema {
     private String columnDdl(ColumnDef col) {
         String ddl = quote(col.getColumnName()) + " " + col.getSqlType();
         if (col.isPrimaryKey()) {
-            ddl += " PRIMARY KEY AUTOINCREMENT";
+            if (!"BIGINT".equals(col.getSqlType())) {
+                throw new IllegalArgumentException(
+                        "MySQL 自增主键字段 " + col.getField().getName() + " 必须使用 Long 类型");
+            }
+            ddl += " NOT NULL AUTO_INCREMENT PRIMARY KEY";
         }
         return ddl;
     }
@@ -133,9 +137,16 @@ public class TableSchema {
         return "SELECT COUNT(*) FROM " + quote(tableName);
     }
 
-    /** SELECT ... FROM table LIMIT :limit OFFSET :offset */
+    /** SELECT COUNT(*) FROM table WHERE pkCol = :id */
+    public String buildCountByIdSql() {
+        return "SELECT COUNT(*) FROM " + quote(tableName)
+                + " WHERE " + quote(primaryKey.getColumnName()) + " = :id";
+    }
+
+    /** SELECT ... FROM table ORDER BY pk LIMIT :limit OFFSET :offset */
     public String buildPageSql() {
         return "SELECT " + selectColumns() + " FROM " + quote(tableName)
+                + " ORDER BY " + quote(primaryKey.getColumnName())
                 + " LIMIT :limit OFFSET :offset";
     }
 
@@ -197,7 +208,6 @@ public class TableSchema {
     }
 
     private static String quote(String identifier) {
-        // SQLite 使用双引号或方括号或反引号均可，这里用双引号
-        return "\"" + identifier + "\"";
+        return "`" + identifier.replace("`", "``") + "`";
     }
 }

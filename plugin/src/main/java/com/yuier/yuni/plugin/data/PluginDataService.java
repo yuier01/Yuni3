@@ -2,12 +2,15 @@ package com.yuier.yuni.plugin.data;
 
 import com.yuier.yuni.core.util.SpringContextUtil;
 import com.yuier.yuni.plugin.data.schema.TableSchema;
-import com.yuier.yuni.plugin.util.PluginUtils;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.core.Jdbi;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import javax.sql.DataSource;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 插件数据访问核心服务。
  * 管理全局 Jdbi 实例，负责实体注册、建表，并提供 Repository / QueryBuilder 实例。
+ * Jdbi 使用 Spring 管理的 MySQL DataSource，不再自行读取 SQLite 文件位置。
  *
  * <p>插件在 {@code YuniPlugin.initialize()} 中调用 {@code registerEntity} 即可：</p>
  * <pre>{@code
@@ -37,7 +41,18 @@ public class PluginDataService {
     /** 已创建的 Repository 缓存 */
     private final Map<Class<?>, CrudRepository<?>> repos = new ConcurrentHashMap<>();
 
-    public PluginDataService() {
+    /** 是否允许在注册实体时执行 CREATE TABLE（正式环境默认关闭，由 Flyway 管理结构）。 */
+    private final boolean autoCreateTables;
+
+    public PluginDataService(DataSource dataSource) {
+        this(dataSource, false);
+    }
+
+    @Autowired
+    public PluginDataService(DataSource dataSource,
+                             @Value("${yuni.plugin-db.auto-create:false}") boolean autoCreateTables) {
+        this.jdbi = Jdbi.create(dataSource).installPlugin(new SqlObjectPlugin());
+        this.autoCreateTables = autoCreateTables;
         instance = this;
     }
 
@@ -66,14 +81,16 @@ public class PluginDataService {
             return schemas.get(entityClass);
         }
 
-        ensureJdbi();
         TableSchema schema = new TableSchema(entityClass);
         schemas.put(entityClass, schema);
 
-        // 自动建表
-        String ddl = schema.buildCreateTableSql();
-        log.info("创建/确认表: {}", schema.getTableName());
-        jdbi.useHandle(handle -> handle.createUpdate(ddl).execute());
+        if (autoCreateTables) {
+            String ddl = schema.buildCreateTableSql();
+            log.info("创建/确认表（开发模式）: {}", schema.getTableName());
+            jdbi.useHandle(handle -> handle.createUpdate(ddl).execute());
+        } else {
+            log.debug("跳过插件表自动建表，结构由版本化迁移负责: {}", schema.getTableName());
+        }
 
         log.info("实体 {} → 表 {} 注册完成，共 {} 个字段",
                 entityClass.getSimpleName(), schema.getTableName(), schema.getColumns().size());
@@ -139,7 +156,6 @@ public class PluginDataService {
      * @return 查询结果列表
      */
     public <T> List<T> rawQuery(String sql, Map<String, Object> bindings, Class<T> resultClass) {
-        ensureJdbi();
         return jdbi.withHandle(handle -> {
             var query = handle.createQuery(sql);
             if (bindings != null) {
@@ -156,7 +172,6 @@ public class PluginDataService {
      * @return 影响行数
      */
     public int rawUpdate(String sql, Map<String, Object> bindings) {
-        ensureJdbi();
         return jdbi.withHandle(handle -> {
             var update = handle.createUpdate(sql);
             if (bindings != null) {
@@ -166,17 +181,4 @@ public class PluginDataService {
         });
     }
 
-    // ---- 内部 ----
-
-    private void ensureJdbi() {
-        if (jdbi == null) {
-            synchronized (this) {
-                if (jdbi == null) {
-                    String url = PluginUtils.getAppDatabaseUrl();
-                    log.info("初始化插件数据库连接: {}", url);
-                    jdbi = Jdbi.create(url);
-                }
-            }
-        }
-    }
 }

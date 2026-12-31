@@ -38,10 +38,14 @@ public class DatabaseController {
         if (req.getTableName() == null || req.getTableName().isBlank()) {
             return Result.fail(400, "表名不能为空");
         }
-        return Result.ok(databaseService.queryTable(
-                req.getTableName(),
-                Math.max(1, req.getPage()),
-                Math.max(1, Math.min(200, req.getSize()))
-        ));
+        try {
+            return Result.ok(databaseService.queryTable(
+                    req.getTableName(),
+                    Math.max(1, req.getPage()),
+                    Math.max(1, Math.min(200, req.getSize()))
+            ));
+        } catch (IllegalArgumentException e) {
+            return Result.fail(400, e.getMessage());
+        }
     }
 }

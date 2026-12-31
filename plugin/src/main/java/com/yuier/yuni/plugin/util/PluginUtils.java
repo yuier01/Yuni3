@@ -1,23 +1,18 @@
 package com.yuier.yuni.plugin.util;
 
-import com.yuier.yuni.core.model.bot.BotApp;
-import com.yuier.yuni.core.util.SpringContextUtil;
 import lombok.extern.slf4j.Slf4j;
 
 /**
  * 插件编写静态工具类的<b>遗留入口</b>——已被 {@code YuniContext} 取代。
  *
- * <h2>本类为什么还留着一个方法</h2>
+ * <h2>本类为什么还保留</h2>
  * <p>P6 把旧的静态门面整体删除了：本类原有的 33 个静态方法（{@code getYuniBot}、
  * {@code getBean}、{@code simpleGet}、{@code sendGroupMessage}、{@code repo}、
- * {@code registerEntity} …）现在<b>一个都不存在</b>。保留本类只为承载两件事：</p>
+ * {@code registerEntity} …）现在<b>一个都不存在</b>。保留本类只为承载迁移对照表：</p>
  * <ol>
  *   <li>下面这张<b>迁移对照表</b>——它是「旧写法现在该怎么写」的唯一出处，
  *       删掉本类会让这张表无处可放，而它正是排查「迁移后我的插件不编译了」时
- *       最需要的东西；</li>
- *   <li>{@link #getAppDatabaseUrl()}——框架自身的
- *       {@code PluginDataService} 仍需要应用数据库 URL。那属于框架内部装配，
- *       不是插件 API，因此不适合塞进 {@code YuniContext}。</li>
+ *       最需要的东西。</li>
  * </ol>
  *
  * <h2>迁移对照表</h2>
@@ -72,24 +67,4 @@ public final class PluginUtils {
     private PluginUtils() {
     }
 
-    /**
-     * 取应用数据库的连接 URL。
-     *
-     * <p><b>仅供框架内部装配使用</b>（目前只有 {@code PluginDataService} 在建
-     * 自研 ORM 的 Jdbi 时调用）。插件侧请用 {@code ctx.getDb()}——
-     * 它已经把连接管理封在 {@code PluginDataService} 里，插件不需要知道 URL。</p>
-     *
-     * @return {@code jdbc:sqlite:./<配置的库文件名>}
-     * @throws IllegalStateException Spring 容器未就绪时，或配置项缺失时
-     */
-    public static String getAppDatabaseUrl() {
-        BotApp botApp = SpringContextUtil.getBean(BotApp.class);
-        if (botApp == null || botApp.getSqliteDbFile() == null || botApp.getSqliteDbFile().isBlank()) {
-            // 旧实现直接解引用，配置缺失时抛的是与病因无关的 NPE
-            throw new IllegalStateException(
-                    "缺少配置 bot.app.sqlite-db-file，无法确定插件数据库位置。"
-                            + "请检查 application.yml。");
-        }
-        return "jdbc:sqlite:./" + botApp.getSqliteDbFile();
-    }
 }

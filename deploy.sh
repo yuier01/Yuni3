@@ -25,7 +25,7 @@ command -v curl >/dev/null 2>&1 || { echo "需要安装 curl"; exit 1; }
 command -v unzip >/dev/null 2>&1 || { echo "需要安装 unzip"; exit 1; }
 
 # ── 准备目录 ─────────────────────────────────────────────────────────
-mkdir -p "$DEPLOY_DIR/plugins" "$DEPLOY_DIR/data" "$DEPLOY_DIR/logs" "$DEPLOY_DIR/config" "$DEPLOY_DIR/adapter" "$DEPLOY_DIR/redis"
+mkdir -p "$DEPLOY_DIR/plugins" "$DEPLOY_DIR/data" "$DEPLOY_DIR/logs" "$DEPLOY_DIR/config" "$DEPLOY_DIR/adapter"
 chmod -R 755 "$DEPLOY_DIR/plugins"
 
 # ── 生成待部署插件列表 ────────────────────────────────────────────────
@@ -156,20 +156,23 @@ if docker ps -q -f name=yuni3 | grep -q .; then
 fi
 
 echo "[deploy] 启动容器..."
-ENV_ARGS=()
-if [ -f "$DEPLOY_DIR/config/admin.env" ]; then ENV_ARGS=(--env-file "$DEPLOY_DIR/config/admin.env"); fi
+[ -s "$DEPLOY_DIR/config/mysql.env" ] || { echo "[deploy] 缺少 config/mysql.env"; exit 1; }
+[ -s "$DEPLOY_DIR/config/redis.env" ] || { echo "[deploy] 缺少 config/redis.env"; exit 1; }
+ENV_ARGS=(--env-file "$DEPLOY_DIR/config/mysql.env" --env-file "$DEPLOY_DIR/config/redis.env")
+if [ -f "$DEPLOY_DIR/config/admin.env" ]; then ENV_ARGS+=(--env-file "$DEPLOY_DIR/config/admin.env"); fi
 docker run -d \
   --name yuni3 \
   --restart unless-stopped \
-  --env-file "$DEPLOY_DIR/config/redis.env" \
+  --network yuni3-net \
   -p 11451:80 \
+  -e SPRING_DATA_REDIS_HOST=yuni3-redis \
+  -e SPRING_DATA_REDIS_USERNAME=yuni3_app \
   "${ENV_ARGS[@]}" \
   -v "$DEPLOY_DIR/config:/app/config:ro" \
   -v "$DEPLOY_DIR/data:/app/data" \
   -v "$DEPLOY_DIR/logs:/app/logs" \
   -v "$DEPLOY_DIR/plugins:/app/plugins" \
   -v "$DEPLOY_DIR/adapter:/app/adapter" \
-  -v "$DEPLOY_DIR/redis:/data" \
   -v "/etc/localtime:/etc/localtime:ro" \
   -v "/etc/timezone:/etc/timezone:ro" \
   "$IMAGE"

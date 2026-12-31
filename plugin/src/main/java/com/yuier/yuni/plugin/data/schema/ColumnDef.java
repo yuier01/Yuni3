@@ -16,7 +16,7 @@ public class ColumnDef {
     /** 数据库列名（snake_case 或显式指定） */
     private final String columnName;
 
-    /** SQL 类型字面量，如 "INTEGER"、"TEXT"、"REAL"、"BLOB" */
+    /** MySQL 类型字面量，如 "BIGINT"、"VARCHAR(255)"、"DOUBLE"、"LONGBLOB" */
     private final String sqlType;
 
     /** 是否为主键 */
@@ -35,21 +35,25 @@ public class ColumnDef {
 
     private static String mapJavaTypeToSql(Field field) {
         Class<?> type = field.getType();
-        if (type == Long.class || type == long.class
-                || type == Integer.class || type == int.class
-                || type == Short.class || type == short.class
-                || type == Boolean.class || type == boolean.class) {
-            return "INTEGER";
+        if (type == Long.class || type == long.class) {
+            return "BIGINT";
+        }
+        if (type == Integer.class || type == int.class
+                || type == Short.class || type == short.class) {
+            return "INT";
+        }
+        if (type == Boolean.class || type == boolean.class) {
+            return "TINYINT(1)";
         }
         if (type == String.class) {
-            return "TEXT";
+            return "VARCHAR(255)";
         }
         if (type == Double.class || type == double.class
                 || type == Float.class || type == float.class) {
-            return "REAL";
+            return "DOUBLE";
         }
         if (type == byte[].class) {
-            return "BLOB";
+            return "LONGBLOB";
         }
         throw new IllegalArgumentException(
                 "不支持的字段类型: " + type.getName() + " (字段: " + field.getName() + ")");

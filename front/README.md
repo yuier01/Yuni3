@@ -43,7 +43,7 @@ npm run preview
 | `/groups` | 群组管理 | 群列表、历史消息分页、实时消息、按群启用/停用插件 |
 | `/adapters` | 适配器管理 | 连接实例启停/配置（WS/HTTP 表单 + 高级 JSON）、代际状态、jar 制品安装/激活/卸载 |
 | `/plugins/installed` | 已安装插件 | 按制品分组、运行状态、失败诊断与建议、全局默认开关、模块重载 |
-| `/database/sqlite` | SQLite | 表目录与只读分页浏览、单元格复制 |
+| `/database/mysql` | MySQL | 表目录与只读分页浏览、单元格复制 |
 | `/database/redis` | Redis | Key 搜索与只读值查看 |
 | `/settings` | 系统设置 | 当前后端配置只读展示（敏感字段由后端脱敏） |
 

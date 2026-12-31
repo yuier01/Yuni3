@@ -104,7 +104,7 @@ test('dashboard preserves zero values and shares live bot status with the sideba
     }),
     '/admin/dashboard/system-info': ok({
       used_ram: '2.0G', total_ram_max: '8.0G', disk_used: '100.0G', disk_total: '200.0G',
-      cpu_usage: '12.5%', db_info: 'SQLite',
+      cpu_usage: '12.5%', db_info: 'MySQL',
     }),
   })
 
@@ -214,7 +214,7 @@ test('mobile layout keeps the main admin pages within the viewport', async ({ pa
   await mockAdmin(page, {
     '/admin/dashboard/bot-status': ok({ bot_id: '1', nickname: 'bot', online: true, status_text: '在线', protocol: 'onebot' }),
     '/admin/dashboard/stats': ok({ group_count: 1, today_message_count: '2', today_active_group_count: 1, uptime: '3m' }),
-    '/admin/dashboard/system-info': ok({ used_ram: '1G', total_ram_max: '2G', disk_used: '1G', disk_total: '2G', cpu_usage: '1%', db_info: 'SQLite' }),
+    '/admin/dashboard/system-info': ok({ used_ram: '1G', total_ram_max: '2G', disk_used: '1G', disk_total: '2G', cpu_usage: '1%', db_info: 'MySQL' }),
     '/admin/plugin/list': ok(flatPlugins),
     '/admin/groups/list': ok([{ group_id: 876900675, group_name: 'bot test 2', member_count: 3, max_member_count: 200 }]),
     '/admin/groups/messages': ok({ messages: [], total: 0 }),

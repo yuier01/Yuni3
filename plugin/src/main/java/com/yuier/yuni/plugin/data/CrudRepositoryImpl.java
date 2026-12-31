@@ -25,17 +25,14 @@ public class CrudRepositoryImpl<T> implements CrudRepository<T> {
 
     @Override
     public void save(T entity) {
-        Object id = getPkValue(entity);
-        if (id == null) {
-            insert(entity);
-        } else {
-            // 如果主键值对应的记录不存在则 insert，否则 update
-            if (existsById(id)) {
-                update(entity);
+        getJdbi().useTransaction(handle -> {
+            Object id = getPkValue(entity);
+            if (id == null || !existsById(handle, id)) {
+                insert(handle, entity);
             } else {
-                insert(entity);
+                update(handle, entity);
             }
-        }
+        });
     }
 
     @Override
@@ -101,24 +98,27 @@ public class CrudRepositoryImpl<T> implements CrudRepository<T> {
 
     // ---- internal ----
 
-    private void insert(T entity) {
-        executeUpdate(handle -> {
-            handle.createUpdate(schema.buildInsertSql())
-                    .bindBean(entity)
-                    .execute();
-            // 回填自增主键
-            Long generatedId = handle.createQuery("SELECT last_insert_rowid()")
-                    .mapTo(Long.class).one();
-            setPkValue(entity, generatedId);
-            return null;
-        });
+    private boolean existsById(Handle handle, Object id) {
+        Long count = handle.createQuery(schema.buildCountByIdSql())
+                .bind("id", id)
+                .mapTo(Long.class)
+                .one();
+        return count != null && count > 0;
     }
 
-    private void update(T entity) {
-        executeUpdate(handle ->
-                handle.createUpdate(schema.buildUpdateSql())
-                        .bindBean(entity)
-                        .execute());
+    private void insert(Handle handle, T entity) {
+        Long generatedId = handle.createUpdate(schema.buildInsertSql())
+                .bindBean(entity)
+                .executeAndReturnGeneratedKeys(schema.getPrimaryKey().getColumnName())
+                .mapTo(Long.class)
+                .one();
+        setPkValue(entity, generatedId);
+    }
+
+    private void update(Handle handle, T entity) {
+        handle.createUpdate(schema.buildUpdateSql())
+                .bindBean(entity)
+                .execute();
     }
 
     // ---- Jdbi 执行模板 ----
@@ -149,7 +149,15 @@ public class CrudRepositoryImpl<T> implements CrudRepository<T> {
     @SuppressWarnings("unchecked")
     private void setPkValue(T entity, Object value) {
         try {
-            schema.getPrimaryKey().getField().set(entity, value);
+            java.lang.reflect.Field field = schema.getPrimaryKey().getField();
+            if (value instanceof Number number) {
+                if (field.getType() == Long.class || field.getType() == long.class) {
+                    value = number.longValue();
+                } else if (field.getType() == Integer.class || field.getType() == int.class) {
+                    value = number.intValue();
+                }
+            }
+            field.set(entity, value);
         } catch (IllegalAccessException e) {
             throw new RuntimeException("无法设置主键值", e);
         }
