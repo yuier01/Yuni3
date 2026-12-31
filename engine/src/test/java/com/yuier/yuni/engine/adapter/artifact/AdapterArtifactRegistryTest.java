@@ -11,6 +11,7 @@ import com.yuier.yuni.core.model.message.MessageChain;
 import com.yuier.yuni.engine.adapter.AdapterOperationException;
 import com.yuier.yuni.engine.adapter.AdapterInstanceSpec;
 import com.yuier.yuni.engine.adapter.AdapterSupervisor;
+import com.yuier.yuni.engine.event.BotEventIngress;
 import com.yuier.yuni.runtime.module.ModuleHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -78,6 +79,7 @@ class AdapterArtifactRegistryTest {
         ObjectMapper mapper = new ObjectMapper();
         AdapterArtifactRegistry registry = new AdapterArtifactRegistry(artifactDir, mapper, List.of());
         AdapterSupervisor supervisor = null;
+        BotEventIngress ingress = null;
         try {
             AdapterArtifactInfo first = registry.install(v1);
             assertTrue(first.active(), "协议没有内置实现时，首个安装版本自动启用");
@@ -94,7 +96,8 @@ class AdapterArtifactRegistryTest {
 
             ModuleHost host = new ModuleHost();
             BotRegistry bots = new BotRegistry();
-            supervisor = new AdapterSupervisor(host, bots, registry, new Object(),
+            ingress = new BotEventIngress(event -> { }, 16, Duration.ofSeconds(1));
+            supervisor = new AdapterSupervisor(host, bots, registry, ingress,
                     Duration.ofMillis(500), Duration.ofMillis(200), null);
             AdapterSupervisor activeSupervisor = supervisor;
             AdapterArtifactRegistry currentRegistry = registry;
@@ -144,6 +147,9 @@ class AdapterArtifactRegistryTest {
         } finally {
             if (supervisor != null) {
                 supervisor.shutdown();
+            }
+            if (ingress != null) {
+                ingress.close();
             }
             registry.close();
         }

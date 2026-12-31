@@ -33,7 +33,7 @@ class OneBotManagedHttpTest {
         BotKey key = BotKey.of("onebot", "10001");
         OneBotHttpTransport transport = new OneBotHttpTransport(properties, key, registry);
         BlockingQueue<String> events = new LinkedBlockingQueue<>();
-        transport.setEventCallback(events::add);
+        transport.setMessageConsumer(events::add);
         assertTrue(registry.find(key).isEmpty());
         transport.connect().get(1, TimeUnit.SECONDS);
         assertTrue(registry.find(key).isPresent());

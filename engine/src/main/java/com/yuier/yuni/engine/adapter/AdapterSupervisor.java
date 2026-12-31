@@ -34,7 +34,8 @@ import java.util.HashSet;
  * <p>管理操作通过一个串行锁串行化。配置修改先创建并启动候选代际，候选成功后才
  * 把稳定句柄切换到它，再停止旧代际；候选失败不会改变当前绑定。注入期望状态
  * 存储后，增删改启停会同步保存期望配置，启动时可据此恢复；网络数据面仍由其他
- * 基础设施负责。</p>
+ * 基础设施负责。每个实例的适配器回调统一由 {@link BotEventIngress} 创建独立 Channel
+ * 并通过 {@link AdapterEventGate} 包装，本类不再接受任意类型的回调对象。</p>
  */
 public final class AdapterSupervisor {
 
@@ -44,7 +45,6 @@ public final class AdapterSupervisor {
     private final BotRegistry botRegistry;
     private final Map<String, AdapterProvider> providers;
     private final AdapterArtifactRegistry artifactRegistry;
-    private final Object eventCallback;
     private final Duration startTimeout;
     private final Duration drainTimeout;
     private final AdapterDesiredStateStore stateStore;
@@ -55,42 +55,42 @@ public final class AdapterSupervisor {
     public AdapterSupervisor(ModuleHost moduleHost,
                              BotRegistry botRegistry,
                              List<AdapterProvider> providers,
-                             Object eventCallback,
+                             BotEventIngress eventIngress,
                              Duration startTimeout,
                              Duration drainTimeout) {
-        this(moduleHost, botRegistry, providers, eventCallback, startTimeout, drainTimeout, null);
+        this(moduleHost, botRegistry, providers, eventIngress, startTimeout, drainTimeout, null);
     }
 
     public AdapterSupervisor(ModuleHost moduleHost,
                              BotRegistry botRegistry,
                              List<AdapterProvider> providers,
-                             Object eventCallback,
+                             BotEventIngress eventIngress,
                              Duration startTimeout,
                              Duration drainTimeout,
                              AdapterDesiredStateStore stateStore) {
-        this(moduleHost, botRegistry, providers, null, eventCallback, startTimeout, drainTimeout, stateStore, List.of());
+        this(moduleHost, botRegistry, providers, null, eventIngress, startTimeout, drainTimeout, stateStore, List.of());
     }
 
     public AdapterSupervisor(ModuleHost moduleHost,
                              BotRegistry botRegistry,
                              AdapterArtifactRegistry artifactRegistry,
-                             Object eventCallback,
+                             BotEventIngress eventIngress,
                              Duration startTimeout,
                              Duration drainTimeout,
                              AdapterDesiredStateStore stateStore) {
-        this(moduleHost, botRegistry, List.of(), artifactRegistry, eventCallback, startTimeout, drainTimeout,
+        this(moduleHost, botRegistry, List.of(), artifactRegistry, eventIngress, startTimeout, drainTimeout,
                 stateStore, List.of());
     }
 
     public AdapterSupervisor(ModuleHost moduleHost,
                              BotRegistry botRegistry,
                              AdapterArtifactRegistry artifactRegistry,
-                             Object eventCallback,
+                             BotEventIngress eventIngress,
                              Duration startTimeout,
                              Duration drainTimeout,
                              AdapterDesiredStateStore stateStore,
                              List<BotAvailabilityListener> availabilityListeners) {
-        this(moduleHost, botRegistry, List.of(), artifactRegistry, eventCallback, startTimeout, drainTimeout,
+        this(moduleHost, botRegistry, List.of(), artifactRegistry, eventIngress, startTimeout, drainTimeout,
                 stateStore, availabilityListeners);
     }
 
@@ -98,7 +98,7 @@ public final class AdapterSupervisor {
                               BotRegistry botRegistry,
                               List<AdapterProvider> providers,
                               AdapterArtifactRegistry artifactRegistry,
-                              Object eventCallback,
+                              BotEventIngress eventIngress,
                               Duration startTimeout,
                               Duration drainTimeout,
                               AdapterDesiredStateStore stateStore,
@@ -106,7 +106,7 @@ public final class AdapterSupervisor {
         this.moduleHost = Objects.requireNonNull(moduleHost, "moduleHost");
         this.botRegistry = Objects.requireNonNull(botRegistry, "botRegistry");
         this.artifactRegistry = artifactRegistry;
-        this.eventCallback = eventCallback;
+        this.eventIngress = Objects.requireNonNull(eventIngress, "eventIngress");
         this.startTimeout = positive(startTimeout, "startTimeout");
         this.drainTimeout = Objects.requireNonNull(drainTimeout, "drainTimeout");
         if (drainTimeout.isNegative()) {
@@ -123,7 +123,6 @@ public final class AdapterSupervisor {
         this.providers = Map.copyOf(byProtocol);
         this.stateStore = stateStore;
         this.availabilityListeners = List.copyOf(availabilityListeners == null ? List.of() : availabilityListeners);
-        this.eventIngress = eventCallback instanceof BotEventIngress ingress ? ingress : null;
     }
 
     /**
@@ -618,9 +617,6 @@ public final class AdapterSupervisor {
     }
 
     private GateTarget openGateTarget(String instanceId) {
-        if (eventIngress == null) {
-            return new GateTarget(new AdapterEventGate(eventCallback), null);
-        }
         BotEventIngress.Channel channel = eventIngress.openChannel(instanceId);
         return new GateTarget(new AdapterEventGate(channel), channel);
     }

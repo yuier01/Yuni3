@@ -2,6 +2,7 @@ package com.yuier.yuni.engine.bot;
 
 import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.event.BotEventCallback;
 import com.yuier.yuni.runtime.module.ModuleInstance;
 import com.yuier.yuni.engine.adapter.DefaultAdapterInstanceContext;
 
@@ -24,18 +25,18 @@ public final class ManagedBotModule implements ModuleInstance {
     private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
 
     private final YuniBot bot;
-    private final Object eventCallback;
+    private final BotEventCallback eventCallback;
     private final Duration startTimeout;
     private final DefaultAdapterInstanceContext instanceContext;
 
-    public ManagedBotModule(YuniBot bot, Object eventCallback, Duration startTimeout) {
+    public ManagedBotModule(YuniBot bot, BotEventCallback eventCallback, Duration startTimeout) {
         this(bot, eventCallback, startTimeout, null);
     }
 
-    public ManagedBotModule(YuniBot bot, Object eventCallback, Duration startTimeout,
+    public ManagedBotModule(YuniBot bot, BotEventCallback eventCallback, Duration startTimeout,
                             DefaultAdapterInstanceContext instanceContext) {
         this.bot = Objects.requireNonNull(bot, "bot");
-        this.eventCallback = eventCallback;
+        this.eventCallback = Objects.requireNonNull(eventCallback, "eventCallback");
         this.startTimeout = Objects.requireNonNull(startTimeout, "startTimeout");
         this.instanceContext = instanceContext;
         if (startTimeout.isZero() || startTimeout.isNegative()) {

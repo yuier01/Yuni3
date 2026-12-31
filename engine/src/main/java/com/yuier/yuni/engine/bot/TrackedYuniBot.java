@@ -13,6 +13,7 @@ import com.yuier.yuni.core.bot.GroupQueryCapability;
 import com.yuier.yuni.core.bot.BotStatusCapability;
 import com.yuier.yuni.core.bot.GroupMemberQueryCapability;
 import com.yuier.yuni.core.bot.ImageUrlQueryCapability;
+import com.yuier.yuni.core.event.BotEventCallback;
 import com.yuier.yuni.core.model.message.MessageChain;
 import com.yuier.yuni.runtime.module.WorkTracker;
 
@@ -76,7 +77,7 @@ public final class TrackedYuniBot implements YuniBot, MessageSendCapability, Gro
     }
 
     @Override
-    public void setEventCallback(Object callback) {
+    public void setEventCallback(BotEventCallback callback) {
         delegate.setEventCallback(callback);
     }
 

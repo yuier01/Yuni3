@@ -1,5 +1,6 @@
 package com.yuier.yuni.core.bot;
 
+import com.yuier.yuni.core.event.BotEventCallback;
 import com.yuier.yuni.core.model.message.MessageChain;
 
 import java.util.Comparator;
@@ -167,7 +168,7 @@ public final class BotRegistry {
         }
 
         @Override
-        public void setEventCallback(Object callback) {
+        public void setEventCallback(BotEventCallback callback) {
             current().setEventCallback(callback);
         }
 

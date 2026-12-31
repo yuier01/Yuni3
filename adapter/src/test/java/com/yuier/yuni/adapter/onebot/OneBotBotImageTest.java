@@ -85,7 +85,7 @@ class OneBotBotImageTest {
         }
 
         @Override
-        public void setEventCallback(Consumer<String> callback) {
+        public void setMessageConsumer(Consumer<String> callback) {
         }
 
         @Override

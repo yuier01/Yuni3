@@ -129,7 +129,9 @@ public class BotManager {
         bot = registration.handle();
 
         log.info("建立与聊天前端的连接: {}", botKey);
-        ManagedBotModule module = new ManagedBotModule(created, eventBridge, START_TIMEOUT);
+        // 兼容 YuniBotFactory 的直接启动路径：没有 AdapterSupervisor 时，不经过入站队列，
+        // 把方法引用作为明确的 BotEventCallback 交给适配器。托管实例走 AdapterSupervisor 的 Channel。
+        ManagedBotModule module = new ManagedBotModule(created, eventBridge::publish, START_TIMEOUT);
         generation = moduleHost.create(
                 new ModuleDescriptor("adapter:" + factory.getProtocolType(), "configured"), ignored -> module);
         try {

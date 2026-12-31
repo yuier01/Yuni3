@@ -52,7 +52,7 @@ public class AdapterRuntimeConfig {
             @Value("${yuni.ingress.close-timeout-ms:5000}") long closeTimeoutMs,
             @Value("${yuni.ingress.dedupe-window-ms:300000}") long dedupeWindowMs,
             @Value("${yuni.ingress.dedupe-capacity:4096}") int dedupeCapacity) {
-        return new BotEventIngress(eventBridge, queueCapacity, Duration.ofMillis(closeTimeoutMs),
+        return new BotEventIngress(eventBridge::publish, queueCapacity, Duration.ofMillis(closeTimeoutMs),
                 Duration.ofMillis(dedupeWindowMs), dedupeCapacity);
     }
 

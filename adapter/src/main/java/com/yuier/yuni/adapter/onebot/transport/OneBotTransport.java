@@ -38,9 +38,9 @@ public interface OneBotTransport {
 
     /**
      * 注册事件回调（传输层收到事件推送时调用）
-     * @param callback 事件回调，接收原始 JSON 字符串
+     * @param messageConsumer 事件回调，接收原始 JSON 字符串
      */
-    void setEventCallback(Consumer<String> callback);
+    void setMessageConsumer(Consumer<String> messageConsumer);
 
     /**
      * 是否已连接

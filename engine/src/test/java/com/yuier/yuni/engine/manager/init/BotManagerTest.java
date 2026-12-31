@@ -7,9 +7,12 @@ import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.BotUnavailableException;
 import com.yuier.yuni.core.bot.YuniBot;
 import com.yuier.yuni.core.bot.YuniBotFactory;
+import com.yuier.yuni.core.event.BotEventCallback;
+import com.yuier.yuni.core.event.YuniEvent;
 import com.yuier.yuni.engine.event.EventBridge;
 import com.yuier.yuni.runtime.module.ModuleHost;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -58,7 +61,11 @@ class BotManagerTest {
         assertSame(handle, beanFactory.getSingleton("yuniBot"));
         assertTrue(handle != adapterBot, "容器不能直接持有适配器对象");
         assertSame(BotStatus.ONLINE, handle.getStatus());
-        verify(adapterBot).setEventCallback(eventBridge);
+        ArgumentCaptor<BotEventCallback> callbackCaptor = ArgumentCaptor.forClass(BotEventCallback.class);
+        verify(adapterBot).setEventCallback(callbackCaptor.capture());
+        YuniEvent event = mock(YuniEvent.class);
+        callbackCaptor.getValue().onEvent(event);
+        verify(eventBridge).publish(event);
         verify(adapterBot).connect();
 
         manager.startBot();

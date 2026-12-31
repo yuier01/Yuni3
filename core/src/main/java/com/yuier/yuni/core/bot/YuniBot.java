@@ -1,5 +1,6 @@
 package com.yuier.yuni.core.bot;
 
+import com.yuier.yuni.core.event.BotEventCallback;
 import com.yuier.yuni.core.model.message.MessageChain;
 
 import java.util.List;
@@ -44,14 +45,17 @@ public interface YuniBot {
     CompletableFuture<Void> disconnect();
 
     /**
-     * 注册业务层事件回调。适配器收到平台事件推送并完成协议翻译后调用此回调。
-     * 事件回调类型由各适配器实现与业务层约定：
-     * - OneBot 适配器约定回调实现 BotEventCallback（event 中定义），接收 YuniEvent。
-     * 平台不支持回调时默认空实现。
-     * @param callback 事件回调对象，为 null 时取消注册
+     * 注册适配器侧的事件回调。
+     *
+     * <p>适配器收到平台推送并完成协议翻译后，通过这个回调提交 {@link com.yuier.yuni.core.event.YuniEvent}。
+     * 回调由宿主装配，通常是代际守卫（再转发给入站 Channel）；适配器不需要了解其后的队列或 Spring。</p>
+     *
+     * 平台不支持事件回调时保留默认空实现。
+     *
+     * @param callback 事件回调；为 null 时取消接收事件
      */
-    default void setEventCallback(Object callback) {
-        // 默认空实现，具体适配器按约定类型处理
+    default void setEventCallback(BotEventCallback callback) {
+        // 默认空实现，具体适配器覆盖此方法
     }
 
     // ==================== 消息发送 ====================

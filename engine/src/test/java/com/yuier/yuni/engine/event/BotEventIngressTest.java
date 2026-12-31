@@ -1,6 +1,5 @@
 package com.yuier.yuni.engine.event;
 
-import com.yuier.yuni.core.event.BotEventCallback;
 import com.yuier.yuni.core.event.YuniEvent;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,7 +25,7 @@ class BotEventIngressTest {
 
     @Test
     void perBotChannelOffersWithoutBlockingAndDispatchesInFifoOrderOnItsOwnThread() throws Exception {
-        BotEventCallback downstream = mock(BotEventCallback.class);
+        Consumer<YuniEvent> downstream = downstreamMock();
         List<YuniEvent> received = Collections.synchronizedList(new ArrayList<>());
         List<String> threads = Collections.synchronizedList(new ArrayList<>());
         List<YuniEvent> offered = new ArrayList<>();
@@ -43,7 +43,7 @@ class BotEventIngressTest {
             }
             received.add(event);
             return null;
-        }).when(downstream).onEvent(any());
+        }).when(downstream).accept(any());
 
         BotEventIngress ingress = new BotEventIngress(downstream, 10, Duration.ofSeconds(1));
         BotEventIngress.Channel channel = ingress.openChannel("alpha");
@@ -67,7 +67,7 @@ class BotEventIngressTest {
 
     @Test
     void fullQueueRejectsWithoutBlockingAndRetireStillDrainsAcceptedEvents() throws Exception {
-        BotEventCallback downstream = mock(BotEventCallback.class);
+        Consumer<YuniEvent> downstream = downstreamMock();
         List<YuniEvent> received = Collections.synchronizedList(new ArrayList<>());
         YuniEvent first = mock(YuniEvent.class);
         YuniEvent second = mock(YuniEvent.class);
@@ -85,7 +85,7 @@ class BotEventIngressTest {
             }
             received.add(event);
             return null;
-        }).when(downstream).onEvent(any());
+        }).when(downstream).accept(any());
 
         BotEventIngress ingress = new BotEventIngress(downstream, 2, Duration.ofSeconds(1));
         BotEventIngress.Channel channel = ingress.openChannel("bounded");
@@ -117,7 +117,7 @@ class BotEventIngressTest {
 
     @Test
     void exceptionalDownstreamHandlerDoesNotKillTheChannel() throws Exception {
-        BotEventCallback downstream = mock(BotEventCallback.class);
+        Consumer<YuniEvent> downstream = downstreamMock();
         YuniEvent broken = mock(YuniEvent.class);
         YuniEvent healthy = mock(YuniEvent.class);
         CountDownLatch secondHandled = new CountDownLatch(1);
@@ -127,7 +127,7 @@ class BotEventIngressTest {
             }
             secondHandled.countDown();
             return null;
-        }).when(downstream).onEvent(any());
+        }).when(downstream).accept(any());
         BotEventIngress ingress = new BotEventIngress(downstream, 4, Duration.ofSeconds(1));
         BotEventIngress.Channel channel = ingress.openChannel("resilient");
 
@@ -142,7 +142,7 @@ class BotEventIngressTest {
 
     @Test
     void closeTimeoutInterruptsWorkerAndLeavesPendingCountObservable() throws Exception {
-        BotEventCallback downstream = mock(BotEventCallback.class);
+        Consumer<YuniEvent> downstream = downstreamMock();
         CountDownLatch entered = new CountDownLatch(1);
         AtomicBoolean interrupted = new AtomicBoolean(false);
         doAnswer(invocation -> {
@@ -154,7 +154,7 @@ class BotEventIngressTest {
                 Thread.currentThread().interrupt();
             }
             return null;
-        }).when(downstream).onEvent(any());
+        }).when(downstream).accept(any());
         BotEventIngress ingress = new BotEventIngress(downstream, 2, Duration.ofMillis(60));
         BotEventIngress.Channel channel = ingress.openChannel("slow");
         channel.onEvent(mock(YuniEvent.class));
@@ -176,9 +176,9 @@ class BotEventIngressTest {
 
     @Test
     void duplicateRawPayloadsAreDroppedWithinTheWindowAndAcceptedAgainAfterExpiry() throws Exception {
-        BotEventCallback downstream = mock(BotEventCallback.class);
+        Consumer<YuniEvent> downstream = downstreamMock();
         List<YuniEvent> received = Collections.synchronizedList(new ArrayList<>());
-        doAnswer(invocation -> received.add(invocation.getArgument(0))).when(downstream).onEvent(any());
+        doAnswer(invocation -> received.add(invocation.getArgument(0))).when(downstream).accept(any());
         YuniEvent first = mock(YuniEvent.class);
         YuniEvent duplicate = mock(YuniEvent.class);
         YuniEvent different = mock(YuniEvent.class);
@@ -204,6 +204,105 @@ class BotEventIngressTest {
         assertTrue(await(() -> received.size() == 3));
         assertEquals(List.of(first, different, duplicate), received);
         ingress.close();
+    }
+
+    @Test
+    void multipleChannelsRunOnSeparateWorkersWithIndependentDedupeHistories() throws Exception {
+        Consumer<YuniEvent> downstream = downstreamMock();
+        List<YuniEvent> received = Collections.synchronizedList(new ArrayList<>());
+        List<String> threads = Collections.synchronizedList(new ArrayList<>());
+        YuniEvent slowEvent = mock(YuniEvent.class);
+        YuniEvent slowDuplicate = mock(YuniEvent.class);
+        YuniEvent fastEvent = mock(YuniEvent.class);
+        when(slowEvent.getRawJson()).thenReturn("{\"event\":\"same-payload\"}");
+        when(slowDuplicate.getRawJson()).thenReturn("{\"event\":\"same-payload\"}");
+        when(fastEvent.getRawJson()).thenReturn("{\"event\":\"same-payload\"}");
+        CountDownLatch slowEntered = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        CountDownLatch fastHandled = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            YuniEvent event = invocation.getArgument(0);
+            threads.add(Thread.currentThread().getName());
+            if (event == slowEvent) {
+                slowEntered.countDown();
+                assertTrue(releaseSlow.await(2, TimeUnit.SECONDS));
+            }
+            received.add(event);
+            if (event == fastEvent) {
+                fastHandled.countDown();
+            }
+            return null;
+        }).when(downstream).accept(any());
+        BotEventIngress ingress = new BotEventIngress(downstream, 4, Duration.ofSeconds(1));
+        try {
+            BotEventIngress.Channel slow = ingress.openChannel("slow-adapter");
+            BotEventIngress.Channel fast = ingress.openChannel("fast-adapter");
+
+            slow.onEvent(slowEvent);
+            assertTrue(slowEntered.await(1, TimeUnit.SECONDS));
+            slow.onEvent(slowDuplicate);
+            fast.onEvent(fastEvent);
+
+            // 慢通道阻塞在第一条事件时，快通道仍能在自己的 worker 上完成消费。
+            assertTrue(fastHandled.await(1, TimeUnit.SECONDS), "独立通道不能互相阻塞");
+            assertEquals(1, slow.stats().accepted());
+            assertEquals(1, slow.stats().duplicates(), "去重历史应只作用于当前通道");
+            assertEquals(0, slow.stats().pending(), "阻塞中的事件已出队，重复事件也不能再入队");
+            assertEquals(1, fast.stats().accepted(), "相同载荷在另一个通道应被接纳");
+            assertEquals(0, fast.stats().duplicates());
+            assertTrue(threads.contains("yuni-ingress-slow-adapter"));
+            assertTrue(threads.contains("yuni-ingress-fast-adapter"));
+        } finally {
+            releaseSlow.countDown();
+            ingress.close();
+        }
+        assertTrue(await(() -> received.size() == 2));
+        assertTrue(received.contains(slowEvent));
+        assertTrue(received.contains(fastEvent));
+    }
+
+    @Test
+    void dedupeCapacityEvictsTheLeastRecentlySeenDigest() throws Exception {
+        Consumer<YuniEvent> downstream = downstreamMock();
+        List<YuniEvent> received = Collections.synchronizedList(new ArrayList<>());
+        doAnswer(invocation -> received.add(invocation.getArgument(0))).when(downstream).accept(any());
+        YuniEvent a1 = mock(YuniEvent.class);
+        YuniEvent b1 = mock(YuniEvent.class);
+        YuniEvent a2 = mock(YuniEvent.class);
+        YuniEvent c1 = mock(YuniEvent.class);
+        YuniEvent a3 = mock(YuniEvent.class);
+        YuniEvent b2 = mock(YuniEvent.class);
+        when(a1.getRawJson()).thenReturn("{\"event\":\"A\"}");
+        when(a2.getRawJson()).thenReturn("{\"event\":\"A\"}");
+        when(a3.getRawJson()).thenReturn("{\"event\":\"A\"}");
+        when(b1.getRawJson()).thenReturn("{\"event\":\"B\"}");
+        when(b2.getRawJson()).thenReturn("{\"event\":\"B\"}");
+        when(c1.getRawJson()).thenReturn("{\"event\":\"C\"}");
+        BotEventIngress ingress = new BotEventIngress(downstream, 10, Duration.ofSeconds(1),
+                Duration.ofSeconds(1), 2);
+        try {
+            BotEventIngress.Channel channel = ingress.openChannel("dedupe-capacity");
+            channel.onEvent(a1);
+            channel.onEvent(b1);
+            channel.onEvent(a2);
+            // 命中 A 会把 A 刷新为最近使用；再插入 C 时最久未见的 B 被淘汰。
+            channel.onEvent(c1);
+            channel.onEvent(a3);
+            channel.onEvent(b2);
+
+            assertTrue(await(() -> received.size() == 4));
+            assertEquals(List.of(a1, b1, c1, b2), received);
+            assertEquals(4, channel.stats().accepted());
+            assertEquals(2, channel.stats().duplicates());
+            assertEquals(0, channel.stats().rejected());
+        } finally {
+            ingress.close();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Consumer<YuniEvent> downstreamMock() {
+        return mock(Consumer.class);
     }
 
     private static boolean await(java.util.function.BooleanSupplier condition) throws InterruptedException {

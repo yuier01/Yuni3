@@ -68,7 +68,7 @@ class OneBotWsTransportTest {
         startServer(api, events);
 
         BlockingQueue<String> receivedEvents = new LinkedBlockingQueue<>();
-        transport.setEventCallback(receivedEvents::add);
+        transport.setMessageConsumer(receivedEvents::add);
         transport.connect().get(3, TimeUnit.SECONDS);
 
         assertTrue(transport.isConnected());

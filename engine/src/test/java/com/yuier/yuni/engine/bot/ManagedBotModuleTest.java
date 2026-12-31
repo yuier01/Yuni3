@@ -2,6 +2,7 @@ package com.yuier.yuni.engine.bot;
 
 import com.yuier.yuni.core.bot.BotStatus;
 import com.yuier.yuni.core.bot.YuniBot;
+import com.yuier.yuni.core.event.BotEventCallback;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -22,12 +23,13 @@ class ManagedBotModuleTest {
         YuniBot bot = mock(YuniBot.class);
         IOException failure = new IOException("upstream unavailable");
         when(bot.connect()).thenReturn(CompletableFuture.failedFuture(failure));
-        ManagedBotModule module = new ManagedBotModule(bot, "callback", Duration.ofSeconds(1));
+        BotEventCallback callback = event -> { };
+        ManagedBotModule module = new ManagedBotModule(bot, callback, Duration.ofSeconds(1));
 
         IOException thrown = assertThrows(IOException.class, module::start);
 
         assertSame(failure, thrown);
-        verify(bot).setEventCallback("callback");
+        verify(bot).setEventCallback(callback);
     }
 
     @Test
@@ -35,7 +37,7 @@ class ManagedBotModuleTest {
         YuniBot bot = mock(YuniBot.class);
         CompletableFuture<Void> neverCompletes = new CompletableFuture<>();
         when(bot.connect()).thenReturn(neverCompletes);
-        ManagedBotModule module = new ManagedBotModule(bot, "callback", Duration.ofMillis(20));
+        ManagedBotModule module = new ManagedBotModule(bot, event -> { }, Duration.ofMillis(20));
 
         assertThrows(IllegalStateException.class, module::start);
         assertTrue(neverCompletes.isCancelled());
@@ -46,7 +48,7 @@ class ManagedBotModuleTest {
         YuniBot bot = mock(YuniBot.class);
         IllegalStateException failure = new IllegalStateException("disconnect failed");
         when(bot.disconnect()).thenReturn(CompletableFuture.failedFuture(failure));
-        ManagedBotModule module = new ManagedBotModule(bot, "callback", Duration.ofSeconds(1));
+        ManagedBotModule module = new ManagedBotModule(bot, event -> { }, Duration.ofSeconds(1));
 
         IllegalStateException thrown = assertThrows(IllegalStateException.class, module::close);
 
@@ -58,7 +60,7 @@ class ManagedBotModuleTest {
         YuniBot bot = mock(YuniBot.class);
         when(bot.connect()).thenReturn(CompletableFuture.completedFuture(null));
         when(bot.getStatus()).thenReturn(BotStatus.CONNECTING);
-        ManagedBotModule module = new ManagedBotModule(bot, "callback", Duration.ofSeconds(1));
+        ManagedBotModule module = new ManagedBotModule(bot, event -> { }, Duration.ofSeconds(1));
 
         assertThrows(IllegalStateException.class, module::start);
     }

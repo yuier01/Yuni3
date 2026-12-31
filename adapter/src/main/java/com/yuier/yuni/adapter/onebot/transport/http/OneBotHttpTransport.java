@@ -40,7 +40,7 @@ public class OneBotHttpTransport implements OneBotTransport {
     private volatile AutoCloseable hostRoute;
 
     /** 事件回调（由 OneBotBot 注入） */
-    private Consumer<String> eventCallback;
+    private Consumer<String> httpMessageConsumer;
 
     public OneBotHttpTransport(OneBotProperties properties) {
         this(properties, null, null);
@@ -123,8 +123,8 @@ public class OneBotHttpTransport implements OneBotTransport {
     }
 
     @Override
-    public void setEventCallback(Consumer<String> callback) {
-        this.eventCallback = callback;
+    public void setMessageConsumer(Consumer<String> messageConsumer) {
+        this.httpMessageConsumer = messageConsumer;
     }
 
     @Override
@@ -159,8 +159,8 @@ public class OneBotHttpTransport implements OneBotTransport {
      * （由 Controller 调用）
      */
     public void receiveEvent(String rawJson) {
-        if (eventCallback != null) {
-            eventCallback.accept(rawJson);
+        if (httpMessageConsumer != null) {
+            httpMessageConsumer.accept(rawJson);
         } else {
             log.warn("[OneBotHttpTransport] 收到事件推送但未注册回调，丢弃");
         }

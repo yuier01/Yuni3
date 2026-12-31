@@ -31,15 +31,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -66,7 +68,7 @@ class AdapterSupervisorTest {
         assertEquals(BotStatus.ONLINE, firstHandle.getStatus());
         assertEquals(BotStatus.ONLINE, secondHandle.getStatus());
         YuniBot firstBot = provider.created.get(0);
-        verify(firstBot).setEventCallback(fixture.callback);
+        verify(firstBot).setEventCallback(any(BotEventCallback.class));
         firstHandle.getGroupList();
         verify(firstBot).getGroupList();
 
@@ -107,7 +109,7 @@ class AdapterSupervisorTest {
         assertEquals(2, provider.created.size());
         YuniBot newBot = provider.created.get(1);
         assertEquals(Map.of("value", 2), provider.configurations.get(1));
-        verify(newBot).setEventCallback(fixture.callback);
+        verify(newBot).setEventCallback(any(BotEventCallback.class));
         verify(oldBot).disconnect();
         BotHandle handle = fixture.registry.get(BotKey.of("fake", "10001"));
         assertEquals(BotStatus.ONLINE, handle.getStatus());
@@ -286,72 +288,68 @@ class AdapterSupervisorTest {
     @Test
     void eventGateDropsLateEventsFromTheOldGenerationAfterConfigurationSwitch() {
         FakeProvider provider = new FakeProvider();
-        BotEventCallback downstream = mock(BotEventCallback.class);
+        Consumer<YuniEvent> downstream = downstreamMock();
         Fixture fixture = new Fixture(provider, Duration.ofMillis(100), null, downstream);
         fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
-        ArgumentCaptor<Object> oldCallbackCaptor = ArgumentCaptor.forClass(Object.class);
+        ArgumentCaptor<BotEventCallback> oldCallbackCaptor = ArgumentCaptor.forClass(BotEventCallback.class);
         verify(provider.created.get(0)).setEventCallback(oldCallbackCaptor.capture());
-        BotEventCallback oldCallback =
-                assertInstanceOf(BotEventCallback.class, oldCallbackCaptor.getValue());
+        BotEventCallback oldCallback = oldCallbackCaptor.getValue();
         YuniEvent event = mock(YuniEvent.class);
         oldCallback.onEvent(event);
-        verify(downstream, times(1)).onEvent(event);
+        verify(downstream, timeout(1000).times(1)).accept(event);
 
         fixture.supervisor.updateConfiguration("first", Map.of("value", 2));
-        ArgumentCaptor<Object> newCallbackCaptor = ArgumentCaptor.forClass(Object.class);
+        ArgumentCaptor<BotEventCallback> newCallbackCaptor = ArgumentCaptor.forClass(BotEventCallback.class);
         verify(provider.created.get(1)).setEventCallback(newCallbackCaptor.capture());
-        BotEventCallback newCallback =
-                assertInstanceOf(BotEventCallback.class, newCallbackCaptor.getValue());
+        BotEventCallback newCallback = newCallbackCaptor.getValue();
 
         oldCallback.onEvent(event);
-        verify(downstream, times(1)).onEvent(event);
+        verify(downstream, after(100).times(1)).accept(event);
         newCallback.onEvent(event);
-        verify(downstream, times(2)).onEvent(event);
+        verify(downstream, timeout(1000).times(2)).accept(event);
 
         fixture.supervisor.stop("first");
         newCallback.onEvent(event);
-        verify(downstream, times(2)).onEvent(event);
+        verify(downstream, after(100).times(2)).accept(event);
         fixture.supervisor.shutdown();
     }
 
     @Test
     void activeInstancesHaveIndependentGatesAndFeedTheCoreIngressAsynchronously() throws Exception {
         FakeProvider provider = new FakeProvider();
-        BotEventCallback downstream = mock(BotEventCallback.class);
-        BotEventIngress ingress = new BotEventIngress(downstream, 16, Duration.ofSeconds(1));
-        Fixture fixture = new Fixture(provider, Duration.ofMillis(100), null, ingress);
+        Consumer<YuniEvent> downstream = downstreamMock();
+        Fixture fixture = new Fixture(provider, Duration.ofMillis(100), null, downstream);
         try {
             fixture.supervisor.add(spec("first", "10001", Map.of("value", 1)));
             fixture.supervisor.add(spec("second", "10002", Map.of("value", 1)));
-            ArgumentCaptor<Object> firstCaptor = ArgumentCaptor.forClass(Object.class);
-            ArgumentCaptor<Object> secondCaptor = ArgumentCaptor.forClass(Object.class);
+            ArgumentCaptor<BotEventCallback> firstCaptor = ArgumentCaptor.forClass(BotEventCallback.class);
+            ArgumentCaptor<BotEventCallback> secondCaptor = ArgumentCaptor.forClass(BotEventCallback.class);
             verify(provider.created.get(0)).setEventCallback(firstCaptor.capture());
             verify(provider.created.get(1)).setEventCallback(secondCaptor.capture());
-            BotEventCallback firstRoute = assertInstanceOf(BotEventCallback.class, firstCaptor.getValue());
-            BotEventCallback secondRoute = assertInstanceOf(BotEventCallback.class, secondCaptor.getValue());
+            BotEventCallback firstRoute = firstCaptor.getValue();
+            BotEventCallback secondRoute = secondCaptor.getValue();
             YuniEvent firstEvent = mock(YuniEvent.class);
             YuniEvent secondEvent = mock(YuniEvent.class);
             firstRoute.onEvent(firstEvent);
             secondRoute.onEvent(secondEvent);
-            verify(downstream, timeout(1000).times(1)).onEvent(firstEvent);
-            verify(downstream, timeout(1000).times(1)).onEvent(secondEvent);
+            verify(downstream, timeout(1000).times(1)).accept(firstEvent);
+            verify(downstream, timeout(1000).times(1)).accept(secondEvent);
 
             fixture.supervisor.updateConfiguration("first", Map.of("value", 2));
-            ArgumentCaptor<Object> newFirstCaptor = ArgumentCaptor.forClass(Object.class);
+            ArgumentCaptor<BotEventCallback> newFirstCaptor = ArgumentCaptor.forClass(BotEventCallback.class);
             verify(provider.created.get(2)).setEventCallback(newFirstCaptor.capture());
-            BotEventCallback newFirstRoute = assertInstanceOf(BotEventCallback.class, newFirstCaptor.getValue());
+            BotEventCallback newFirstRoute = newFirstCaptor.getValue();
             YuniEvent lateOldEvent = mock(YuniEvent.class);
             YuniEvent newEvent = mock(YuniEvent.class);
             YuniEvent secondAfterUpdate = mock(YuniEvent.class);
             firstRoute.onEvent(lateOldEvent);
             newFirstRoute.onEvent(newEvent);
             secondRoute.onEvent(secondAfterUpdate);
-            verify(downstream, timeout(1000).times(1)).onEvent(newEvent);
-            verify(downstream, timeout(1000).times(1)).onEvent(secondAfterUpdate);
-            verify(downstream, never()).onEvent(lateOldEvent);
+            verify(downstream, timeout(1000).times(1)).accept(newEvent);
+            verify(downstream, timeout(1000).times(1)).accept(secondAfterUpdate);
+            verify(downstream, never()).accept(lateOldEvent);
         } finally {
             fixture.supervisor.shutdown();
-            ingress.close();
         }
     }
 
@@ -421,6 +419,11 @@ class AdapterSupervisorTest {
         return condition.getAsBoolean();
     }
 
+    @SuppressWarnings("unchecked")
+    private static Consumer<YuniEvent> downstreamMock() {
+        return mock(Consumer.class);
+    }
+
     private static com.yuier.yuni.runtime.module.ModuleGeneration generation(Fixture fixture, ModuleGenerationId id) {
         return fixture.host.generations().stream().filter(g -> g.id().equals(id)).findFirst().orElseThrow();
     }
@@ -429,25 +432,24 @@ class AdapterSupervisorTest {
 
         private final ModuleHost host = new ModuleHost();
         private final BotRegistry registry = new BotRegistry();
-        private final Object callback;
         private final AdapterSupervisor supervisor;
 
         private Fixture(FakeProvider provider) {
-            this(provider, Duration.ofMillis(100), null, new Object());
+            this(provider, Duration.ofMillis(100), null, event -> { });
         }
 
         private Fixture(FakeProvider provider, Duration drainTimeout) {
-            this(provider, drainTimeout, null, new Object());
+            this(provider, drainTimeout, null, event -> { });
         }
 
         private Fixture(FakeProvider provider, Duration drainTimeout, AdapterDesiredStateStore store) {
-            this(provider, drainTimeout, store, new Object());
+            this(provider, drainTimeout, store, event -> { });
         }
 
         private Fixture(FakeProvider provider, Duration drainTimeout,
-                        AdapterDesiredStateStore store, Object callback) {
-            this.callback = callback;
-            supervisor = new AdapterSupervisor(host, registry, List.of(provider), callback,
+                        AdapterDesiredStateStore store, Consumer<YuniEvent> downstream) {
+            BotEventIngress ingress = new BotEventIngress(downstream, 16, Duration.ofSeconds(1));
+            supervisor = new AdapterSupervisor(host, registry, List.of(provider), ingress,
                     Duration.ofMillis(500), drainTimeout, store);
         }
 

@@ -77,7 +77,7 @@ public class OneBotBot implements YuniBot, MessageSendCapability, GroupQueryCapa
     public CompletableFuture<Void> connect() {
         status = BotStatus.CONNECTING;
         // 传输层收到原始 JSON 后：反序列化为 OneBotEvent → 翻译为 YuniEvent → 回调业务层
-        transport.setEventCallback(rawJson -> {
+        transport.setMessageConsumer(rawJson -> {
             try {
                 OneBotEvent oneBotEvent = protocolHandler.deserializeEvent(rawJson);
                 oneBotEvent.setRawJson(rawJson);
@@ -107,12 +107,8 @@ public class OneBotBot implements YuniBot, MessageSendCapability, GroupQueryCapa
     }
 
     @Override
-    public void setEventCallback(Object callback) {
-        if (callback instanceof BotEventCallback) {
-            this.eventCallback = (BotEventCallback) callback;
-        } else {
-            log.warn("[OneBotBot] 不支持的回调类型: {}", callback != null ? callback.getClass().getName() : "null");
-        }
+    public void setEventCallback(BotEventCallback callback) {
+        this.eventCallback = callback;
     }
 
     // ==================== 消息发送 ====================

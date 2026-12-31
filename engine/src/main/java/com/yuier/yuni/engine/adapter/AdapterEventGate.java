@@ -9,16 +9,16 @@ import java.util.concurrent.atomic.AtomicReference;
  * 一个机器人键的入站事件代际闸门。
  *
  * <p>适配器可以在候选启动时建立连接，但只有当前活动代际登记的回调才能把事件
- * 交给业务。切换时一次引用替换就使旧代际迟到的事件失效，避免同一账号的新旧
- * 连接在重叠窗口重复投递。事件去重和持久队列仍属于后续核心 Ingress。</p>
+ * 交给该实例的 Channel。切换时一次引用替换就使旧代际迟到的事件失效，避免同一账号
+ * 的新旧连接在重叠窗口重复投递；事件去重和排队由下游 Channel 负责。</p>
  */
 final class AdapterEventGate {
 
-    private final Object target;
+    private final BotEventCallback target;
     private final AtomicReference<Route> active = new AtomicReference<>();
 
-    AdapterEventGate(Object target) {
-        this.target = target;
+    AdapterEventGate(BotEventCallback target) {
+        this.target = Objects.requireNonNull(target, "target");
     }
 
     Route newRoute() {
@@ -36,23 +36,17 @@ final class AdapterEventGate {
 
     final class Route {
 
-        private final Object callback;
+        private final BotEventCallback callback;
 
         private Route() {
-            if (target instanceof BotEventCallback delegate) {
-                BotEventCallback guarded = event -> {
-                    if (active.get() == this) {
-                        delegate.onEvent(event);
-                    }
-                };
-                this.callback = guarded;
-            } else {
-                // 非标准回调保留原行为，供遗留测试桩和过渡实现使用。
-                this.callback = target;
-            }
+            this.callback = event -> {
+                if (active.get() == this) {
+                    target.onEvent(event);
+                }
+            };
         }
 
-        Object callback() {
+        BotEventCallback callback() {
             return callback;
         }
     }

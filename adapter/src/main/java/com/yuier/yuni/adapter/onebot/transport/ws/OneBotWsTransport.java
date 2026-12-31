@@ -36,7 +36,7 @@ public class OneBotWsTransport implements OneBotTransport, AutoCloseable {
     private final Object lifecycleLock = new Object();
     private final Map<String, PendingRequest> pendingRequests = new ConcurrentHashMap<>();
 
-    private volatile Consumer<String> eventCallback;
+    private volatile Consumer<String> wsMessageConsumer;
     private volatile WsClient apiClient;
     private volatile WsClient eventClient;
     private volatile CompletableFuture<Void> startup;
@@ -160,8 +160,8 @@ public class OneBotWsTransport implements OneBotTransport, AutoCloseable {
     }
 
     @Override
-    public void setEventCallback(Consumer<String> callback) {
-        this.eventCallback = callback;
+    public void setMessageConsumer(Consumer<String> wsMessageConsumer) {
+        this.wsMessageConsumer = wsMessageConsumer;
     }
 
     @Override
@@ -275,7 +275,7 @@ public class OneBotWsTransport implements OneBotTransport, AutoCloseable {
 
         @Override
         public void onText(WsClient client, String text) {
-            Consumer<String> callback = eventCallback;
+            Consumer<String> callback = wsMessageConsumer;
             if (callback == null) {
                 log.debug("[OneBotWsTransport] 尚未注册事件回调，已丢弃一条事件文本");
                 return;
