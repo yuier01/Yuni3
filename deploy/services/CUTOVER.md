@@ -54,7 +54,7 @@ YUNI_EXPECTED_REDIS_KEYS=<停写前记录的 key 数> \
 
 ## 3. 配置与部署
 
-1. 把新版本 `release.sh` 部署到 `/srv/docker/yuni/deploy/release.sh`；确认 `config/mysql.env`、`config/redis.env` 可读且 `application-prod.yml` 的 `spring.datasource.*`、`spring.flyway.*`、`spring.data.redis.*` 指向新栈。
+1. 把新版本 `release.sh` 部署到宿主机实际使用的 `/srv/docker/yuni/release.sh`；确认 `config/mysql.env`、`config/redis.env` 可读且 `application-prod.yml` 的 `spring.datasource.*`、`spring.flyway.*`、`spring.data.redis.*` 指向新栈。
 2. 首次切换设置 `YUNI_ROLLBACK_ENABLED=false`（可在窗口对应 shell/`release.env` 中），防止健康检查失败时自动回到旧 SQLite/内嵌 Redis。
 3. 用新的不可变镜像 digest 启动 `yuni3`；`release.sh` 会加入 `yuni3-net`，先备份 MySQL，再重建应用容器。不要把 MySQL、Redis 容器一起重建。
 4. 查看 `docker ps`：`yuni3` 仍存在，`yuni3-mysql`、`yuni3-redis` 保持运行且端口仍为 `0.0.0.0`。
