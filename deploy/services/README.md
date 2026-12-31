@@ -9,6 +9,8 @@
 
 MySQL 与 Redis 都接入 `yuni3-net`，容器内使用 `yuni3-mysql:3306`、`yuni3-redis:6379`。应用容器不再内置 Redis，也不再挂载 Redis 数据目录。
 
+生产维护窗口的完整人工切换/回滚步骤见 [CUTOVER.md](CUTOVER.md)；该清单尚未执行。
+
 ## 首次部署
 
 在 Docker 主机以 root 执行：
