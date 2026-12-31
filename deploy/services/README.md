@@ -16,6 +16,7 @@ MySQL 与 Redis 都接入 `yuni3-net`，容器内使用 `yuni3-mysql:3306`、`yu
 ```bash
 install -d -m 700 /srv/docker/yuni-infra
 install -m 700 deploy/services/infra.sh /srv/docker/yuni-infra/infra.sh
+install -m 700 deploy/services/migrate-legacy-redis.sh /srv/docker/yuni-infra/migrate-legacy-redis.sh
 bash /srv/docker/yuni-infra/infra.sh up
 ```
 
@@ -54,6 +55,27 @@ bash /srv/docker/yuni-infra/infra.sh stop
 - Redis 备份：先 `SAVE` 再打包 `dump.rdb` 和 `appendonlydir/`，位于 `redis/backup/`。
 - 备份目前只证明可生成、可解压；生产使用前必须配置异机副本、保留期，并在隔离环境实际恢复。恢复属于维护操作，不要直接覆盖正在使用的数据目录。
 - `release.sh` 在发布前调用 `backup-mysql`；首次从内嵌 Redis 切到独立 Redis 时，先单独备份旧 `/srv/docker/yuni/redis` 目录，再停止旧容器，复制数据到新目录并启动独立 Redis。旧的 `/srv/docker/yuni/redis` 不得与独立 Redis 同时挂载写入。
+
+### 迁移旧内嵌 Redis 数据
+
+`migrate-legacy-redis.sh` 把旧 `/srv/docker/yuni/redis` 数据导入独立 `yuni3-redis` 的数据目录，并备份旧目录和导入前的数据目录。它需要 root，只使用受保护数据，不输出 key 内容。
+
+**生产/停写模式（默认）**：先暂停自动发布并停止 `yuni3`，确认其已停写，再执行：
+
+```bash
+bash /srv/docker/yuni-infra/migrate-legacy-redis.sh
+```
+
+此模式复制旧 `dump.rdb` 和完整 `appendonlydir/`，随后启动独立 Redis（读取完整 AOF）。脚本会拒绝在旧容器仍运行时执行；执行后不要立刻启动旧镜像或旧 Redis，否则会形成分叉写入。
+
+**仅开发预填充**（项目开发阶段实际使用的模式）：旧 Bot 仍在运行时不停止它，由旧实例执行 `SAVE` 后只导入 RDB 快照。导入后先以同版本临时实例把 RDB 转成 AOF，再启动独立 Redis：
+
+```bash
+YUNI_REDIS_ALLOW_LIVE_SNAPSHOT=true YUNI_EXPECTED_REDIS_KEYS=3 \
+  bash /srv/docker/yuni-infra/migrate-legacy-redis.sh
+```
+
+实时快照只代表 `SAVE` 时刻，不包含此后的旧实例写入，**不能用于生产最终切换**。导入结束后用带应用凭据的 `DBSIZE` 与旧实例快照比较；如果设置 `YUNI_EXPECTED_REDIS_KEYS`，不匹配会以非零退出。旧数据备份、导入前的新数据目录和失败的现场均予保留，不用 `rm` 自动清理。
 
 ## 与应用发布的关系
 
