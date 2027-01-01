@@ -2,6 +2,8 @@
 
 迁移分两步：**Flyway 先建立 MySQL Schema，Python 工具再导入一个 SQLite 一致性快照并做全字段校验**。不要使用仓库里的 `sql/*.sql` 作为目标结构或数据源。
 
+> **生产已于 2026-12-31 完成切换。** 现行业务数据库是 MySQL，本工具保留用于历史快照归档、新部署机初始化或经批准的灾备重建；**不要对正在写入的在线 `yuni3` 运行 `--apply`/`--reset`**。切流实测（最终快照 129,048 条消息、全字段校验通过、切后首条新消息 id=129049）见工作区 `Notes/MySQL迁移/SQLite迁移MySQL开发记录.md`。
+
 ## 1. 准备
 
 1. 确保独立 MySQL 已运行，并已用 `DatabaseMigrator`（或启动应用时启用 Flyway）执行 `db/migration/V1__baseline.sql`。
@@ -73,6 +75,6 @@ python deploy/migration/migrate_sqlite_to_mysql.py --sqlite "$SNAP" \
 ## 4. 切换前后
 
 1. 生产切换前确认 `yuni3-mysql`、`yuni3-redis` 在线、应用环境文件为受保护文件，旧 SQLite 已有完整备份。
-2. 本次是开发环境搬移：生产切流前另行审批；暂停自动部署，停写后重新取最终快照并重跑 Schema/导入/校验。
-3. 候选版本正常启动后检查消息持续落库、群插件作用域、Steam/MC 表和管理端只读页面。
-4. 若新版本已开始写入，不能仅切回旧镜像/SQLite；回滚边界和 Redis 独立化步骤见运维技能与 Notes 计划。
+2. 2026-12-31 的生产切流已执行完成；实际步骤、时点、备份路径和结果归档在工作区 `Notes/MySQL迁移/SQLite迁移MySQL开发记录.md`，操作模板保留在 [deploy/services/CUTOVER.md](../services/CUTOVER.md)。
+3. 如果是未来新环境重建：暂停自动部署，停写后重新取最终快照并重跑 Schema/导入/校验；候选版本正常启动后检查消息持续落库、群插件作用域、Steam/MC 表和管理端只读页面。
+4. 现行生产若新版本已开始写入，不能仅切回旧镜像/SQLite；回滚边界和 Redis 独立化步骤见运维技能与 Notes 记录。

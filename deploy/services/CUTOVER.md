@@ -1,8 +1,9 @@
-# 生产切换操作清单（未执行）
+# 生产切换操作清单（2026-12-31 已执行）
 
 > 适用范围：把仍使用 SQLite + 内嵌 Redis 的 `yuni3` 切到 MySQL + 独立 Redis。
-> 本清单是人工维护窗口步骤，不是已执行结果。新应用一旦开始写 MySQL/独立 Redis，
-> 不能再只靠 `release.sh` 自动回滚恢复数据。
+> **执行状态：2026-12-31 23:39（北京时间）已按本清单完成切流，生效提交 `c709bac`，GitHub Actions run `52991635702`，`state.json` 的 `host_image` 为 `ghcr.io/yuier01/yuni3@sha256:174211582c77435d24f0d7dbb6911c4b631df1e1273fc1814b41eea7624655fe`。** 切后已观察到 MySQL 新消息写入、Redis 3 个 key、Bot 在线、OneBot 适配器 `ACTIVE`、23 个插件全部加载成功。
+>
+> 本文保留为切流复盘和新部署机重建参考。**现行生产已经开始写 MySQL/独立 Redis，严禁再次按本文对生产执行导入或 `--reset`。** 新应用一旦写入，不能再只靠 `release.sh` 自动回滚恢复数据。
 
 ## 0. 前置条件
 
@@ -55,7 +56,7 @@ YUNI_EXPECTED_REDIS_KEYS=<停写前记录的 key 数> \
 ## 3. 配置与部署
 
 1. 把新版本 `release.sh` 部署到宿主机实际使用的 `/srv/docker/yuni/release.sh`；确认 `config/mysql.env`、`config/redis.env` 可读且 `application-prod.yml` 的 `spring.datasource.*`、`spring.flyway.*`、`spring.data.redis.*` 指向新栈。
-2. 首次切换设置 `YUNI_ROLLBACK_ENABLED=false`（可在窗口对应 shell/`release.env` 中），防止健康检查失败时自动回到旧 SQLite/内嵌 Redis。
+2. 首次切换时把 `YUNI_ROLLBACK_ENABLED=false` 写入 `config/release.env`（2026-12-31 已执行并在观察期保留），防止健康检查失败时自动回到旧 SQLite/内嵌 Redis。
 3. 用新的不可变镜像 digest 启动 `yuni3`；`release.sh` 会加入 `yuni3-net`，先备份 MySQL，再重建应用容器。不要把 MySQL、Redis 容器一起重建。
 4. 查看 `docker ps`：`yuni3` 仍存在，`yuni3-mysql`、`yuni3-redis` 保持运行且端口仍为 `0.0.0.0`。
 

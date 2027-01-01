@@ -9,7 +9,7 @@
 
 MySQL 与 Redis 都接入 `yuni3-net`，容器内使用 `yuni3-mysql:3306`、`yuni3-redis:6379`。应用容器不再内置 Redis，也不再挂载 Redis 数据目录。
 
-生产维护窗口的完整人工切换/回滚步骤见 [CUTOVER.md](CUTOVER.md)；该清单尚未执行。
+生产已在 **2026-12-31** 按维护窗口完成 SQLite + 内嵌 Redis → MySQL + 独立 Redis 的切流；当时的操作记录见工作区 `Notes/MySQL迁移/SQLite迁移MySQL开发记录.md`。本文后续的“首次部署/首次切换”章节保留为部署新环境或灾备重建的说明，不要对现行生产重复执行导入或 `--reset`。完整历史操作步骤见 [CUTOVER.md](CUTOVER.md)。
 
 ## 首次部署
 
@@ -55,8 +55,8 @@ bash /srv/docker/yuni-infra/infra.sh stop
 
 - MySQL 备份：`mysqldump --single-transaction --routines --triggers --hex-blob --databases yuni3`，gzip 压缩后为 root-only 文件，位于 `mysql/backup/`。
 - Redis 备份：先 `SAVE` 再打包 `dump.rdb` 和 `appendonlydir/`，位于 `redis/backup/`。
-- 备份目前只证明可生成、可解压；生产使用前必须配置异机副本、保留期，并在隔离环境实际恢复。恢复属于维护操作，不要直接覆盖正在使用的数据目录。
-- `release.sh` 在发布前调用 `backup-mysql`；首次从内嵌 Redis 切到独立 Redis 时，先单独备份旧 `/srv/docker/yuni/redis` 目录，再停止旧容器，复制数据到新目录并启动独立 Redis。旧的 `/srv/docker/yuni/redis` 不得与独立 Redis 同时挂载写入。
+- 已在开发与切流后实际生成 MySQL/Redis 备份并在隔离实例做恢复演练；生产仍必须补齐异机副本和保留期。恢复属于维护操作，不要直接覆盖正在使用的数据目录。
+- `release.sh` 在发布前调用 `backup-mysql`，不会备份 SQLite 或重建基础设施容器。旧 `/srv/docker/yuni/redis` 和旧 `data/yuni3.db` 只作为切流前现场保留在宿主机；不要把它们挂给新服务或再用旧镜像写入。
 
 ### 迁移旧内嵌 Redis 数据
 
@@ -83,6 +83,6 @@ YUNI_REDIS_ALLOW_LIVE_SNAPSHOT=true YUNI_EXPECTED_REDIS_KEYS=3 \
 
 `release.sh` 和 `deploy.sh` 只停止/重建 `yuni3` 应用容器；不再停止或删除 `yuni3-redis`。基础设施升级应单独备份、停止、更新镜像并验证；不要把它混入日常 Bot 发布。
 
-首次数据切换建议设置 `YUNI_ROLLBACK_ENABLED=false`，避免新版本未通过时自动回到仍使用 SQLite/内嵌 Redis 的旧状态；确认新栈写入后的普通发布再启用镜像自动回滚。应用镜像回滚不恢复 MySQL/Redis 数据。
+首次数据切换已在 2026-12-31 完成，当前 `/srv/docker/yuni/config/release.env` 保留 `YUNI_ROLLBACK_ENABLED=false`，避免自动退回旧 SQLite/内嵌 Redis 状态；观察 1–2 周稳定后再由项目拥有者决定是否恢复默认自动镜像回滚。即使恢复镜像回滚，也不会恢复 MySQL/Redis 数据。之后的 `2027-01-01` 适配器 **0.1.2** 升级仍是独立制品操作，不改变上述数据架构。
 
 `yuni3_test` 仅用于集成测试，不属于 `infra.sh up` 创建的正式数据库，也不能对它运行自动回滚或生产备份恢复。
